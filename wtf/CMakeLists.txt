@@ -189,6 +189,8 @@ if(EXISTS "${WEBKIT_ROOT}/Source/WTF/wtf/PlatformOS.h")
             "${CMAKE_SOURCE_DIR}/compat/os9/include"
     )
     target_compile_definitions(WTF
+        PRIVATE
+            BUILDING_WTF=1
         PUBLIC
             BUILDING_WITH_CMAKE=1
             HAVE_CONFIG_H=1

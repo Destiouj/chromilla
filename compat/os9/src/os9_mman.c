@@ -161,3 +161,73 @@ size_t os9_mmap_active_count(void)
 {
     return g_active_count;
 }
+
+/* ---- Arbitrary power-of-two aligned allocator (for JSC 16 KB MarkedBlocks) ---- */
+
+#define OS9_ALIGNED_MAGIC 0x4F533941u /* 'OS9A' */
+
+typedef struct Os9AlignedHeader {
+    uint32_t magic;
+    Handle temp_handle;
+    Ptr raw_ptr;
+} Os9AlignedHeader;
+
+void *os9_aligned_alloc(size_t alignment, size_t size)
+{
+    if (alignment < sizeof(void *)) alignment = sizeof(void *);
+    /* Round alignment up to a power of two if needed */
+    if ((alignment & (alignment - 1)) != 0) {
+        size_t p = sizeof(void *);
+        while (p < alignment && p != 0) p <<= 1;
+        alignment = p ? p : 4096u;
+    }
+    if (size == 0) size = 1;
+
+    size_t total = size + alignment + sizeof(Os9AlignedHeader);
+    Handle h = NULL;
+    Ptr raw = NULL;
+    OSErr err = noErr;
+
+    if (alignment >= 4096u || size >= 4096u) {
+        h = TempNewHandle((Size)total, &err);
+        if (h != NULL && err == noErr) {
+            HLock(h);
+            raw = *h;
+        } else {
+            h = NULL;
+        }
+    }
+    if (raw == NULL) {
+        raw = NewPtr((Size)total);
+        if (raw == NULL) {
+            errno = ENOMEM;
+            return NULL;
+        }
+    }
+
+    uintptr_t start = (uintptr_t)raw + sizeof(Os9AlignedHeader);
+    uintptr_t aligned = (start + (alignment - 1)) & ~(uintptr_t)(alignment - 1);
+    Os9AlignedHeader *hdr = ((Os9AlignedHeader *)aligned) - 1;
+    hdr->magic = OS9_ALIGNED_MAGIC;
+    hdr->temp_handle = h;
+    hdr->raw_ptr = h ? NULL : raw;
+    return (void *)aligned;
+}
+
+void os9_aligned_free(void *ptr)
+{
+    if (ptr == NULL) return;
+    Os9AlignedHeader *hdr = ((Os9AlignedHeader *)ptr) - 1;
+    if (hdr->magic != OS9_ALIGNED_MAGIC) {
+        return;
+    }
+    Handle h = hdr->temp_handle;
+    Ptr raw = hdr->raw_ptr;
+    hdr->magic = 0;
+    if (h != NULL) {
+        HUnlock(h);
+        DisposeHandle(h);
+    } else if (raw != NULL) {
+        DisposePtr(raw);
+    }
+}

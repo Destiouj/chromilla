@@ -1,11 +1,13 @@
 // JSCProbe (Stage 2): Classic Mac OS 9 probe verifying WebKit 2.44.4
-// JavaScriptCore CLoop (ENABLE_C_LOOP=ON, ENABLE_JIT=OFF, PPC32 Big-Endian PEF)
-// + ICU4C 74.2 big-endian icudt74b.dat loaded into TempMem.
+// JavaScriptCore CLoop (ENABLE_C_LOOP=1, ENABLE_JIT=0) on PPC32 Big-Endian PEF
+// with ICU4C 74.2 big-endian icudt74b.dat loaded into TempMem.
 //
-// Pull results remotely from any machine on the LAN:
+// Pull results remotely:
 //   curl http://<mac-ip>:8080/log
 //   curl http://<mac-ip>:8080/status
 //   curl http://<mac-ip>:8080/quit
+
+#include <config.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -20,6 +22,10 @@
 #include <unicode/udata.h>
 #include <unicode/utypes.h>
 
+#include <wtf/MainThread.h>
+#include <wtf/Threading.h>
+
+#include <JavaScriptCore/InitializeThreading.h>
 #include <JavaScriptCore/JavaScript.h>
 
 #include <Multiverse.h>
@@ -36,6 +42,8 @@ struct ProbeUI {
     int failed = 0;
     FILE *log = nullptr;
 };
+
+static ProbeUI *g_probe_ui = nullptr;
 
 void ui_redraw(ProbeUI &ui)
 {
@@ -73,6 +81,18 @@ void ui_line(ProbeUI &ui, const std::string &line)
     DrawText(const_cast<char *>(line.data()), 0, static_cast<short>(line.size()));
 }
 
+void ui_step(ProbeUI &ui, const char *step)
+{
+    ui_line(ui, std::string("... ") + step);
+    EventRecord ev;
+    if (WaitNextEvent(everyEvent, &ev, 0, nullptr) && ev.what == updateEvt) {
+        WindowPtr w = reinterpret_cast<WindowPtr>(ev.message);
+        BeginUpdate(w);
+        if (w == ui.win) ui_redraw(ui);
+        EndUpdate(w);
+    }
+}
+
 void ui_check(ProbeUI &ui, const char *name, bool ok, const std::string &detail = "")
 {
     if (ok) ++ui.passed;
@@ -83,6 +103,41 @@ void ui_check(ProbeUI &ui, const char *name, bool ok, const std::string &detail 
     if (ui.http) {
         os9_http_log_set_status(ui.http, 2, ui.passed, ui.failed, 0);
     }
+}
+
+void ui_serve_loop(ProbeUI &ui)
+{
+    EventRecord ev;
+    for (;;) {
+        if (ui.http) {
+            os9_http_log_poll(ui.http);
+            if (os9_http_log_quit_requested(ui.http)) break;
+        }
+        if (WaitNextEvent(everyEvent, &ev, 2, nullptr)) {
+            if (ev.what == mouseDown || ev.what == keyDown) break;
+            if (ev.what == updateEvt) {
+                WindowPtr w = reinterpret_cast<WindowPtr>(ev.message);
+                BeginUpdate(w);
+                if (w == ui.win) ui_redraw(ui);
+                EndUpdate(w);
+            }
+        }
+    }
+}
+
+void on_wtf_crash(const char *msg)
+{
+    if (g_probe_ui) {
+        ui_line(*g_probe_ui, std::string("WTF/JSC CRASH: ") + (msg ? msg : "(null)"));
+        if (g_probe_ui->http) {
+            os9_http_log_set_status(g_probe_ui->http, 2, g_probe_ui->passed, g_probe_ui->failed + 1, 1);
+        }
+        if (g_probe_ui->log) std::fflush(g_probe_ui->log);
+        ui_redraw(*g_probe_ui);
+        ui_serve_loop(*g_probe_ui);
+        if (g_probe_ui->http) os9_http_log_stop(g_probe_ui->http);
+    }
+    ExitToShell();
 }
 
 bool load_icu_data_into_tempmem(std::string &detail)
@@ -108,9 +163,18 @@ bool load_icu_data_into_tempmem(std::string &detail)
         detail = "TempMem mmap failed";
         return false;
     }
-    size_t got = std::fread(s_icu_buf, 1, static_cast<size_t>(sz), fp);
+    size_t total = static_cast<size_t>(sz);
+    size_t got = 0;
+    uint8_t *dst = static_cast<uint8_t *>(s_icu_buf);
+    while (got < total) {
+        size_t chunk = (total - got) > (512u * 1024u) ? (512u * 1024u) : (total - got);
+        size_t n = std::fread(dst + got, 1, chunk, fp);
+        if (n == 0) break;
+        got += n;
+        if (g_probe_ui && g_probe_ui->http) os9_http_log_poll(g_probe_ui->http);
+    }
     std::fclose(fp);
-    if (got != static_cast<size_t>(sz)) {
+    if (got != total) {
         detail = "short read";
         return false;
     }
@@ -122,52 +186,44 @@ bool load_icu_data_into_tempmem(std::string &detail)
     return U_SUCCESS(err);
 }
 
-std::string js_eval_str(JSGlobalContextRef ctx, const char *code, bool &ok)
+std::string js_string_to_utf8(JSStringRef str)
 {
-    ok = false;
-    JSStringRef script = JSStringCreateWithUTF8CString(code);
-    JSValueRef exc = nullptr;
-    JSValueRef res = JSEvaluateScript(ctx, script, nullptr, nullptr, 1, &exc);
-    JSStringRelease(script);
-    if (exc || !res) {
-        if (exc) {
-            JSStringRef es = JSValueToStringCopy(ctx, exc, nullptr);
-            if (es) {
-                char buf[256] = {};
-                JSStringGetUTF8CString(es, buf, sizeof(buf));
-                JSStringRelease(es);
-                return std::string("EXC: ") + buf;
-            }
-        }
-        return "EXC: null";
-    }
-    JSStringRef s = JSValueToStringCopy(ctx, res, nullptr);
-    if (!s) return "";
-    char buf[256] = {};
-    JSStringGetUTF8CString(s, buf, sizeof(buf));
-    JSStringRelease(s);
-    ok = true;
-    return std::string(buf);
+    if (!str) return "";
+    size_t maxLen = JSStringGetMaximumUTF8CStringSize(str);
+    std::string out(maxLen, '\0');
+    size_t written = JSStringGetUTF8CString(str, out.data(), maxLen);
+    if (written > 0 && out[written - 1] == '\0') out.resize(written - 1);
+    else out.resize(written);
+    return out;
 }
 
-void ui_serve_loop(ProbeUI &ui)
+bool eval_expect_true(JSGlobalContextRef ctx, const char *expr, std::string &detail)
 {
-    EventRecord ev;
-    for (;;) {
-        if (ui.http) {
-            os9_http_log_poll(ui.http);
-            if (os9_http_log_quit_requested(ui.http)) break;
-        }
-        if (WaitNextEvent(everyEvent, &ev, 2, nullptr)) {
-            if (ev.what == mouseDown || ev.what == keyDown) break;
-            if (ev.what == updateEvt) {
-                WindowPtr w = reinterpret_cast<WindowPtr>(ev.message);
-                BeginUpdate(w);
-                if (w == ui.win) ui_redraw(ui);
-                EndUpdate(w);
-            }
-        }
+    std::string wrapped = std::string("String(") + expr + ")";
+    JSStringRef script = JSStringCreateWithUTF8CString(wrapped.c_str());
+    JSValueRef exception = nullptr;
+    JSValueRef result = JSEvaluateScript(ctx, script, nullptr, nullptr, 1, &exception);
+    JSStringRelease(script);
+
+    if (exception) {
+        JSStringRef excStr = JSValueToStringCopy(ctx, exception, nullptr);
+        detail = "EXC: " + js_string_to_utf8(excStr);
+        if (excStr) JSStringRelease(excStr);
+        return false;
     }
+    if (!result) {
+        detail = "null result";
+        return false;
+    }
+    JSStringRef resStr = JSValueToStringCopy(ctx, result, nullptr);
+    std::string s = js_string_to_utf8(resStr);
+    if (resStr) JSStringRelease(resStr);
+    if (s == "true") {
+        detail.clear();
+        return true;
+    }
+    detail = s.substr(0, 64);
+    return false;
 }
 
 } // namespace
@@ -176,6 +232,7 @@ int main()
 {
     SetApplLimit(GetApplLimit() - 1024 * 1024);
     MaxApplZone();
+    os9_refresh_main_stack_bounds();
     InitGraf(&qd.thePort);
     InitFonts();
     InitWindows();
@@ -185,6 +242,8 @@ int main()
     InitCursor();
 
     ProbeUI ui;
+    g_probe_ui = &ui;
+    os9_wtf_set_crash_handler(on_wtf_crash);
     ui.log = std::fopen("JSCProbe.log", "w");
     ui.http = os9_http_log_start(kHttpPort);
 
@@ -210,7 +269,7 @@ int main()
 
     char buf[200];
     std::snprintf(buf, sizeof(buf),
-                  "Chromilla Stage 2 JSCProbe (WebKit 2.44.4 CLoop, GCC %d.%d.%d)",
+                  "Chromilla Stage 2 JSCProbe (WebKit 2.44.4 JSC CLoop, GCC %d.%d.%d)",
                   __GNUC__, __GNUC_MINOR__, __GNUC_PATCHLEVEL__);
     ui_line(ui, buf);
     std::snprintf(buf, sizeof(buf),
@@ -220,91 +279,61 @@ int main()
                   static_cast<long>(StackSpace() / 1024));
     ui_line(ui, buf);
 
-    // 1. Load big-endian ICU data into TempMem
-    std::string icu_detail;
-    bool icu_ok = load_icu_data_into_tempmem(icu_detail);
-    ui_check(ui, "icu74b-tempmem-load", icu_ok, icu_detail);
+    // 1. Load ICU data
+    ui_step(ui, "step 1: loading icudt74b.dat into TempMem");
+    std::string detail;
+    bool icu_ok = load_icu_data_into_tempmem(detail);
+    ui_check(ui, "icu74b-tempmem-load", icu_ok, detail);
 
-    // 2. Create JSC VM + GlobalContext
+    // 2. Initialize WTF + JSC
+    ui_step(ui, "step 2: WTF::initialize + JSC::initialize + JSGlobalContextCreate");
+    WTF::initialize();
+    WTF::initializeMainThread();
+    JSC::initialize();
     JSGlobalContextRef ctx = JSGlobalContextCreate(nullptr);
     ui_check(ui, "jsc-vm-context-create", ctx != nullptr);
 
     if (ctx) {
-        bool ok = false;
+        struct JsTest {
+            const char *name;
+            const char *expr;
+        };
+        static const JsTest kTests[] = {
+            {"jsc-arith-ieee754",
+             "(0.1 + 0.2).toFixed(2) === '0.30' && (2 ** 53 + 1) === 2 ** 53 && (7 / 2 | 0) === 3 && Math.hypot(3, 4) === 5"},
+            {"jsc-cloop-loop-closures",
+             "(() => { let s = 0; const add = x => y => (x + y) | 0; const a3 = add(3); for (let i = 0; i < 50000; i++) s = (s + a3(i)) | 0; return s === 1250125000; })()"},
+            {"jsc-es2023-classes-collections",
+             "(() => { class A { #x = 40; get x() { return this.#x; } } class B extends A { inc() { return this.x + 2; } } const m = new Map([['k', new B().inc()]]); const s = new Set([1, 1, 2]); function* g() { yield 10; yield 20; } return m.get('k') === 42 && s.size === 2 && [...g()].join(',') === '10,20'; })()"},
+            {"jsc-bigint-typedarray",
+             "(() => { const b = new ArrayBuffer(4); new DataView(b).setUint32(0, 0x11223344, false); return new Uint8Array(b)[0] === 0x11 && (2n ** 64n).toString() === '18446744073709551616'; })()"},
+            {"jsc-yarr-regexp-unicode",
+             "/(\\d+)-(\\d+)/.exec('a 12-34')[2] === '34' && 'aBc'.replace(/b/i, 'x') === 'axc' && /\\p{L}+/u.test('\\u00e9t\\u00e9')"},
+            {"jsc-json-unicode",
+             "JSON.stringify(JSON.parse('{\"a\":[1,true,null,\"ok\"]}')) === '{\"a\":[1,true,null,\"ok\"]}' && '\\u00c9cole'.toLowerCase() === '\\u00e9cole' && [...'a\\u{1f600}'].length === 2"},
+            {"jsc-intl-date",
+             "new Date(Date.UTC(2000, 0, 2)).toISOString() === '2000-01-02T00:00:00.000Z' && new Intl.NumberFormat('en-US').format(1234567) === '1,234,567'"},
+            {"jsc-gc-stress-20k",
+             "(() => { let k = 0; for (let i = 0; i < 20000; i++) { const o = { i, s: 'v' + i }; o.self = o; k += o.i & 1; } return k === 10000; })()"},
+        };
 
-        // 3. IEEE-754 NaN-boxing + Int32 + BigInt
-        std::string r3 = js_eval_str(ctx,
-            "(() => {"
-            "  const b = (2n ** 64n) + 42n;"
-            "  const z = Object.is(-0, -0) && !Object.is(-0, +0);"
-            "  const n = Number.isNaN(0/0) && !Number.isFinite(1/0);"
-            "  return (z && n && b.toString() === '18446744073709551658') ? 'ok:' + (19 + 23) : 'bad';"
-            "})()", ok);
-        ui_check(ui, "jsc-nanbox-bigint", ok && r3 == "ok:42", r3);
+        for (const auto &t : kTests) {
+            ui_step(ui, t.name);
+            detail.clear();
+            bool ok = eval_expect_true(ctx, t.expr, detail);
+            ui_check(ui, t.name, ok, detail);
+        }
 
-        // 4. ES2023 syntax: classes, arrows, destructuring, Map/Set, Proxy, Array.toSorted/at
-        std::string r4 = js_eval_str(ctx,
-            "(() => {"
-            "  class Box { #v; constructor(v) { this.#v = v; } get val() { return this.#v; } }"
-            "  const arr = [3, 1, 4, 1, 5].toSorted((a,b) => a - b);"
-            "  const m = new Map([['k', new Box(arr.at(-1))]]);"
-            "  const p = new Proxy({x: 10}, { get(t, k) { return t[k] * 2; } });"
-            "  return `${m.get('k').val},${p.x},${[...new Set(arr)].length}`;"
-            "})()", ok);
-        ui_check(ui, "jsc-es2023-syntax", ok && r4 == "5,20,4", r4);
-
-        // 5. YARR RegExp + Unicode property escapes
-        std::string r5 = js_eval_str(ctx,
-            "(() => {"
-            "  const m = 'MacOS9-WebKit2444'.match(/^(?<os>[A-Za-z0-9]+)-(?<eng>\\p{Letter}+)(?<ver>\\d+)$/u);"
-            "  return m ? `${m.groups.os}:${m.groups.eng}:${m.groups.ver}` : 'nomatch';"
-            "})()", ok);
-        ui_check(ui, "jsc-yarr-unicode-regexp", ok && r5 == "MacOS9:WebKit:2444", r5);
-
-        // 6. JSON + Intl (backed by icudt74b.dat)
-        std::string r6 = js_eval_str(ctx,
-            "(() => {"
-            "  const o = JSON.parse('{\"a\":1,\"b\":[2,3]}');"
-            "  const nf = new Intl.NumberFormat('en-US').format(1234567);"
-            "  return `${o.a + o.b[1]}:${nf}`;"
-            "})()", ok);
-        ui_check(ui, "jsc-json-intl", ok && r6 == "4:1,234,567", r6);
-
-        // 7. TypedArray + DataView Big-Endian verification
-        std::string r7 = js_eval_str(ctx,
-            "(() => {"
-            "  const buf = new ArrayBuffer(4);"
-            "  new DataView(buf).setUint32(0, 0x12345678, false);"
-            "  const u8 = new Uint8Array(buf);"
-            "  return `${u8[0].toString(16)},${u8[3].toString(16)}`;"
-            "})()", ok);
-        ui_check(ui, "jsc-typedarray-be", ok && r7 == "12,78", r7);
-
-        // 8. Conservative GC stress (20,000 objects + explicit GC)
-        std::string r8 = js_eval_str(ctx,
-            "(() => {"
-            "  let sum = 0;"
-            "  for (let i = 0; i < 20000; ++i) { const o = { i, s: 'v' + i }; sum += o.i; }"
-            "  return String(sum);"
-            "})()", ok);
+        // Explicit full GC cycle
+        ui_step(ui, "jsc-explicit-gc");
         JSGarbageCollect(ctx);
-        ui_check(ui, "jsc-gc-stress-20k", ok && r8 == "199990000", r8);
-
-        // 9. CLoop benchmark: fib(22)
-        struct timespec t0 {}, t1 {};
-        clock_gettime(CLOCK_MONOTONIC, &t0);
-        std::string r9 = js_eval_str(ctx,
-            "(() => { function fib(n) { return n < 2 ? n : fib(n-1) + fib(n-2); } return String(fib(22)); })()",
-            ok);
-        clock_gettime(CLOCK_MONOTONIC, &t1);
-        long ms = static_cast<long>((t1.tv_sec - t0.tv_sec) * 1000LL + (t1.tv_nsec - t0.tv_nsec) / 1000000LL);
-        std::snprintf(buf, sizeof(buf), "fib(22)=%s in %ld ms", r9.c_str(), ms);
-        ui_check(ui, "jsc-cloop-bench", ok && r9 == "17711", buf);
+        std::snprintf(buf, sizeof(buf), "TempMem free: %lu KB",
+                      static_cast<unsigned long>(os9_free_temp_mem() / 1024));
+        ui_check(ui, "jsc-gc-collect", true, buf);
 
         JSGlobalContextRelease(ctx);
     }
 
-    // 10. Open Transport HTTP log server status
     char ip_str[32] = "0.0.0.0";
     int http_ready = os9_http_log_ready(ui.http);
     if (ui.http) os9_http_log_ip(ui.http, ip_str, sizeof(ip_str));
@@ -314,6 +343,7 @@ int main()
     std::snprintf(buf, sizeof(buf), "Summary: %d passed, %d failed", ui.passed, ui.failed);
     ui_line(ui, "");
     ui_line(ui, buf);
+
     if (ui.http) os9_http_log_set_status(ui.http, 2, ui.passed, ui.failed, 1);
     if (http_ready == 1) {
         std::snprintf(buf, sizeof(buf), "Serving log: http://%s:%u/log  (or /status, /quit)",

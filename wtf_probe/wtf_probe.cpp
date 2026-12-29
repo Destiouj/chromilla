@@ -83,7 +83,12 @@ void ui_step(ProbeUI &ui, const char *step)
 {
     ui_line(ui, std::string("... ") + step);
     EventRecord ev;
-    WaitNextEvent(everyEvent, &ev, 0, nullptr);
+    if (WaitNextEvent(everyEvent, &ev, 0, nullptr) && ev.what == updateEvt) {
+        WindowPtr w = reinterpret_cast<WindowPtr>(ev.message);
+        BeginUpdate(w);
+        if (w == ui.win) ui_redraw(ui);
+        EndUpdate(w);
+    }
 }
 
 void ui_redraw(ProbeUI &ui)
@@ -419,6 +424,7 @@ int main()
         std::fclose(ui.log);
         ui.log = nullptr;
     }
+    ui_redraw(ui);
     ui_serve_loop(ui);
     if (ui.http) os9_http_log_stop(ui.http);
     return ui.failed ? 1 : 0;

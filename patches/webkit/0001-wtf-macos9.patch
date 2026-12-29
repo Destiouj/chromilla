@@ -71,6 +71,46 @@
  #include <wtf/ApproximateTime.h>
  #include <wtf/MonotonicTime.h>
  
+--- a/Source/WTF/wtf/FastMalloc.cpp
++++ b/Source/WTF/wtf/FastMalloc.cpp
+@@ -162,6 +162,8 @@
+ 
+ #if OS(WINDOWS)
+ #include <malloc.h>
++#elif OS(MACOS9)
++#include <os9_compat.h>
+ #endif
+ 
+ namespace WTF {
+@@ -201,6 +203,28 @@
+     _aligned_free(p);
+ }
+ 
++#elif OS(MACOS9)
++
++void* fastAlignedMalloc(size_t alignment, size_t size)
++{
++    ASSERT_IS_WITHIN_LIMIT(size);
++    void* p = os9_aligned_alloc(alignment, size);
++    if (UNLIKELY(!p))
++        CRASH();
++    return p;
++}
++
++void* tryFastAlignedMalloc(size_t alignment, size_t size)
++{
++    FAIL_IF_EXCEEDS_LIMIT(size);
++    return os9_aligned_alloc(alignment, size);
++}
++
++void fastAlignedFree(void* p)
++{
++    os9_aligned_free(p);
++}
++
+ #else
+ 
+ void* fastAlignedMalloc(size_t alignment, size_t size) 
 --- a/Source/WTF/wtf/PageBlock.cpp
 +++ b/Source/WTF/wtf/PageBlock.cpp
 @@ -46,6 +46,13 @@
@@ -398,7 +438,17 @@
  #else
      if (m_suspendCount == 1) {
          // When allowing sigThreadSuspendResume interrupt in the signal handler by sigsuspend and SigThreadSuspendResume is actually issued,
-@@ -701,6 +710,8 @@
+@@ -549,6 +558,9 @@
+         CRASH();
+     }
+     return metadata.userCount * sizeof(uintptr_t);
++#elif OS(MACOS9)
++    registers = { };
++    return 0;
+ #else
+     ASSERT_WITH_MESSAGE(m_suspendCount, "We can get registers only if the thread is suspended.");
+     ASSERT(m_platformRegisters);
+@@ -701,6 +713,8 @@
  #if OS(DARWIN)
      constexpr mach_msg_timeout_t timeoutInMS = 1;
      thread_switch(MACH_PORT_NULL, SWITCH_OPTION_DEPRESS, timeoutInMS);

@@ -1,0 +1,183 @@
+--- a/Source/JavaScriptCore/runtime/ClonedArguments.h
++++ b/Source/JavaScriptCore/runtime/ClonedArguments.h
+@@ -61,7 +61,7 @@
+         if (LIKELY(!structure()->didTransition())) {
+             lengthValue = getDirect(clonedArgumentsLengthPropertyOffset);
+             if (LIKELY(lengthValue.isInt32()))
+-                return std::max(lengthValue.asInt32(), 0);
++                return std::max<int32_t>(lengthValue.asInt32(), 0);
+         } else {
+             lengthValue = get(globalObject, vm.propertyNames->length);
+             RETURN_IF_EXCEPTION(scope, 0);
+--- a/Source/JavaScriptCore/runtime/Identifier.h
++++ b/Source/JavaScriptCore/runtime/Identifier.h
+@@ -130,6 +130,10 @@
+ 
+     JS_EXPORT_PRIVATE static Identifier from(VM&, unsigned y);
+     JS_EXPORT_PRIVATE static Identifier from(VM&, int y);
++#if OS(MACOS9)
++    ALWAYS_INLINE static Identifier from(VM& vm, uint32_t y) { return from(vm, static_cast<unsigned>(y)); }
++    ALWAYS_INLINE static Identifier from(VM& vm, int32_t y) { return from(vm, static_cast<int>(y)); }
++#endif
+     JS_EXPORT_PRIVATE static Identifier from(VM&, double y);
+     ALWAYS_INLINE static Identifier from(VM& vm, uint64_t y)
+     {
+--- a/Source/JavaScriptCore/runtime/JSCJSValue.h
++++ b/Source/JavaScriptCore/runtime/JSCJSValue.h
+@@ -334,6 +334,10 @@
+     JSValue get(JSGlobalObject*, PropertyName, PropertySlot&) const;
+     JSValue get(JSGlobalObject*, unsigned propertyName) const;
+     JSValue get(JSGlobalObject*, unsigned propertyName, PropertySlot&) const;
++#if OS(MACOS9)
++    JSValue get(JSGlobalObject*, uint32_t propertyName) const;
++    JSValue get(JSGlobalObject*, uint32_t propertyName, PropertySlot&) const;
++#endif
+     JSValue get(JSGlobalObject*, uint64_t propertyName) const;
+ 
+     template<typename T, typename PropertyNameType>
+--- a/Source/JavaScriptCore/runtime/JSCJSValueInlines.h
++++ b/Source/JavaScriptCore/runtime/JSCJSValueInlines.h
+@@ -1128,6 +1128,18 @@
+     RELEASE_AND_RETURN(scope, slot.getValue(globalObject, propertyName));
+ }
+ 
++#if OS(MACOS9)
++ALWAYS_INLINE JSValue JSValue::get(JSGlobalObject* globalObject, uint32_t propertyName) const
++{
++    return get(globalObject, static_cast<unsigned>(propertyName));
++}
++
++ALWAYS_INLINE JSValue JSValue::get(JSGlobalObject* globalObject, uint32_t propertyName, PropertySlot& slot) const
++{
++    return get(globalObject, static_cast<unsigned>(propertyName), slot);
++}
++#endif
++
+ ALWAYS_INLINE JSValue JSValue::get(JSGlobalObject* globalObject, uint64_t propertyName) const
+ {
+     if (LIKELY(propertyName <= std::numeric_limits<unsigned>::max()))
+--- a/Source/JavaScriptCore/runtime/JSObject.h
++++ b/Source/JavaScriptCore/runtime/JSObject.h
+@@ -152,6 +152,9 @@
+ 
+     JSValue get(JSGlobalObject*, PropertyName) const;
+     JSValue get(JSGlobalObject*, unsigned propertyName) const;
++#if OS(MACOS9)
++    JSValue get(JSGlobalObject*, uint32_t propertyName) const;
++#endif
+     JSValue get(JSGlobalObject*, uint64_t propertyName) const;
+ 
+     template<typename T, typename PropertyNameType>
+@@ -160,6 +163,9 @@
+     template<bool checkNullStructure = false>
+     bool getPropertySlot(JSGlobalObject*, PropertyName, PropertySlot&);
+     bool getPropertySlot(JSGlobalObject*, unsigned propertyName, PropertySlot&);
++#if OS(MACOS9)
++    bool getPropertySlot(JSGlobalObject*, uint32_t propertyName, PropertySlot&);
++#endif
+     bool getPropertySlot(JSGlobalObject*, uint64_t propertyName, PropertySlot&);
+     template<typename CallbackWhenNoException> typename std::invoke_result<CallbackWhenNoException, bool, PropertySlot&>::type getPropertySlot(JSGlobalObject*, PropertyName, CallbackWhenNoException) const;
+     template<typename CallbackWhenNoException> typename std::invoke_result<CallbackWhenNoException, bool, PropertySlot&>::type getPropertySlot(JSGlobalObject*, PropertyName, PropertySlot&, CallbackWhenNoException) const;
+@@ -277,6 +283,13 @@
+         return methodTable()->putByIndex(this, globalObject, propertyName, value, shouldThrow);
+     }
+ 
++#if OS(MACOS9)
++    ALWAYS_INLINE bool putByIndexInline(JSGlobalObject* globalObject, uint32_t propertyName, JSValue value, bool shouldThrow)
++    {
++        return putByIndexInline(globalObject, static_cast<unsigned>(propertyName), value, shouldThrow);
++    }
++#endif
++
+     ALWAYS_INLINE bool putByIndexInline(JSGlobalObject* globalObject, uint64_t propertyName, JSValue value, bool shouldThrow)
+     {
+         VM& vm = getVM(globalObject);
+@@ -327,6 +340,17 @@
+         return putDirectIndex(globalObject, propertyName, value, 0, PutDirectIndexLikePutDirect);
+     }
+ 
++#if OS(MACOS9)
++    ALWAYS_INLINE bool putDirectIndex(JSGlobalObject* globalObject, uint32_t propertyName, JSValue value, unsigned attributes, PutDirectIndexMode mode)
++    {
++        return putDirectIndex(globalObject, static_cast<unsigned>(propertyName), value, attributes, mode);
++    }
++    ALWAYS_INLINE bool putDirectIndex(JSGlobalObject* globalObject, uint32_t propertyName, JSValue value)
++    {
++        return putDirectIndex(globalObject, static_cast<unsigned>(propertyName), value, 0, PutDirectIndexLikePutDirect);
++    }
++#endif
++
+     ALWAYS_INLINE bool putDirectIndex(JSGlobalObject* globalObject, uint64_t propertyName, JSValue value, unsigned attributes, PutDirectIndexMode mode)
+     {
+         if (LIKELY(propertyName <= MAX_ARRAY_INDEX))
+@@ -377,6 +401,13 @@
+         }
+     }
+ 
++#if OS(MACOS9)
++    ALWAYS_INLINE bool canGetIndexQuickly(uint32_t i) const
++    {
++        return canGetIndexQuickly(static_cast<unsigned>(i));
++    }
++#endif
++
+     bool canGetIndexQuickly(uint64_t i) const
+     {
+         ASSERT(i <= maxSafeInteger());
+@@ -446,6 +477,13 @@
+         return JSValue();
+     }
+ 
++#if OS(MACOS9)
++    ALWAYS_INLINE JSValue tryGetIndexQuickly(uint32_t i, ArrayProfile* arrayProfile = nullptr) const
++    {
++        return tryGetIndexQuickly(static_cast<unsigned>(i), arrayProfile);
++    }
++#endif
++
+     JSValue tryGetIndexQuickly(uint64_t i) const
+     {
+         ASSERT(i <= maxSafeInteger());
+@@ -749,6 +787,12 @@
+ 
+     JS_EXPORT_PRIVATE bool hasProperty(JSGlobalObject*, PropertyName) const;
+     JS_EXPORT_PRIVATE bool hasProperty(JSGlobalObject*, unsigned propertyName) const;
++#if OS(MACOS9)
++    ALWAYS_INLINE bool hasProperty(JSGlobalObject* globalObject, uint32_t propertyName) const
++    {
++        return hasProperty(globalObject, static_cast<unsigned>(propertyName));
++    }
++#endif
+     bool hasProperty(JSGlobalObject*, uint64_t propertyName) const;
+     bool hasEnumerableProperty(JSGlobalObject*, PropertyName) const;
+     bool hasEnumerableProperty(JSGlobalObject*, unsigned propertyName) const;
+--- a/Source/JavaScriptCore/runtime/JSObjectInlines.h
++++ b/Source/JavaScriptCore/runtime/JSObjectInlines.h
+@@ -154,6 +154,13 @@
+     }
+ }
+ 
++#if OS(MACOS9)
++ALWAYS_INLINE bool JSObject::getPropertySlot(JSGlobalObject* globalObject, uint32_t propertyName, PropertySlot& slot)
++{
++    return getPropertySlot(globalObject, static_cast<unsigned>(propertyName), slot);
++}
++#endif
++
+ ALWAYS_INLINE bool JSObject::getPropertySlot(JSGlobalObject* globalObject, uint64_t propertyName, PropertySlot& slot)
+ {
+     if (LIKELY(propertyName <= MAX_ARRAY_INDEX))
+@@ -712,6 +719,13 @@
+     return deleteProperty(globalObject, Identifier::from(globalObject->vm(), propertyName));
+ }
+ 
++#if OS(MACOS9)
++inline JSValue JSObject::get(JSGlobalObject* globalObject, uint32_t propertyName) const
++{
++    return get(globalObject, static_cast<unsigned>(propertyName));
++}
++#endif
++
+ inline JSValue JSObject::get(JSGlobalObject* globalObject, uint64_t propertyName) const
+ {
+     if (LIKELY(propertyName <= MAX_ARRAY_INDEX))

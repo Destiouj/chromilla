@@ -39,6 +39,11 @@ int nanosleep(const struct timespec *req, struct timespec *rem);
 /* Classic Mac OS 9 TempMem diagnostics. */
 size_t os9_free_temp_mem(void);
 
+/* Power-of-two aligned allocator backed by Mac OS 9 TempMem (fallback NewPtr),
+ * used by WTF fastAlignedMalloc / fastAlignedFree for JSC 16 KB MarkedBlocks. */
+void *os9_aligned_alloc(size_t alignment, size_t size);
+void os9_aligned_free(void *ptr);
+
 #ifndef CLOCK_REALTIME
 #define CLOCK_REALTIME 1
 #endif
