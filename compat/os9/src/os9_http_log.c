@@ -77,7 +77,7 @@ enum {
 };
 
 #define kOtEvBindComplete   ((Os9OtEvent)0x20000001UL)
-#define kOtEvAcceptComplete ((Os9OtEvent)0x20000004UL)
+#define kOtEvAcceptComplete ((Os9OtEvent)0x20000003UL) /* T_ACCEPTCOMPLETE = kCOMPLETEEVENT | 3 */
 #define kOtEvOpenComplete   ((Os9OtEvent)0x20000007UL)
 
 extern pascal OSStatus InitOpenTransportPriv(UInt32 flags, Os9OtClient *client);
@@ -215,7 +215,9 @@ static pascal void worker_notify(void *ctx, Os9OtEvent code, Os9OtResult result,
 static void close_worker(Os9HttpLogServer *s)
 {
     if (s->worker) {
-        OTSndOrderlyDisconnect(s->worker);
+        if (s->cstate != C_CLOSING) {
+            OTSndOrderlyDisconnect(s->worker);
+        }
         OTCloseProviderPriv(s->worker, &s->client);
         s->worker = NULL;
     }
@@ -483,7 +485,19 @@ void os9_http_log_poll(Os9HttpLogServer *s)
                 return;
             }
         }
-        close_worker(s);
+        /* Wait briefly after OTSndOrderlyDisconnect so OT flushes the response
+         * packets before OTCloseProviderPriv tears down the TCP stream. */
+        OTSndOrderlyDisconnect(s->worker);
+        s->conn_start_ticks = (unsigned long)TickCount();
+        s->cstate = C_CLOSING;
+        return;
+    }
+
+    /* 7. Brief graceful drain before closing worker endpoint */
+    if (s->cstate == C_CLOSING) {
+        if (s->w_ev_disc || ((unsigned long)TickCount() - s->conn_start_ticks) >= 18u) {
+            close_worker(s);
+        }
         return;
     }
 
