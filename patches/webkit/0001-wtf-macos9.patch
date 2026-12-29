@@ -1,3 +1,26 @@
+--- a/Source/WTF/wtf/Assertions.cpp
++++ b/Source/WTF/wtf/Assertions.cpp
+@@ -31,6 +31,9 @@
+ #include "config.h"
+ #include <wtf/Assertions.h>
+ 
++#if OS(MACOS9)
++#include <os9_compat.h>
++#endif
+ #include <mutex>
+ #include <stdio.h>
+ #include <string.h>
+@@ -346,6 +349,10 @@
+ #if !defined(NDEBUG) || !(OS(DARWIN) || PLATFORM(PLAYSTATION))
+ void WTFCrash()
+ {
++#if OS(MACOS9)
++    os9_wtf_report_crash("WTFCrash()");
++    for (;;) { }
++#endif
+     WTFReportBacktrace();
+ #if ASAN_ENABLED
+     __builtin_trap();
 --- a/Source/WTF/wtf/CheckedArithmetic.h
 +++ b/Source/WTF/wtf/CheckedArithmetic.h
 @@ -71,6 +71,11 @@
@@ -346,6 +369,15 @@
      globalSemaphoreForSuspendResume.construct(0);
  
      // Signal handlers are process global configuration.
+@@ -232,7 +235,7 @@
+ 
+ void Thread::initializeCurrentThreadEvenIfNonWTFCreated()
+ {
+-#if !OS(DARWIN)
++#if !OS(DARWIN) && !OS(MACOS9)
+     RELEASE_ASSERT(g_wtfConfig.isThreadSuspendResumeSignalConfigured);
+     sigset_t mask;
+     sigemptyset(&mask);
 @@ -460,6 +463,9 @@
      if (result != KERN_SUCCESS)
          return makeUnexpected(result);

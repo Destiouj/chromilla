@@ -58,4 +58,11 @@ int pthread_kill(pthread_t, int)
     return 0;
 }
 
+void abort(void)
+{
+    os9_wtf_report_crash("abort()");
+    ExitToShell();
+    for (;;) {}
+}
+
 } // extern "C"

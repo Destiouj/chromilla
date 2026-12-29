@@ -55,6 +55,37 @@ struct ProbeUI {
     FILE *log = nullptr;
 };
 
+static ProbeUI *g_probe_ui = nullptr;
+
+void ui_redraw(ProbeUI &ui);
+void ui_line(ProbeUI &ui, const std::string &line);
+void ui_serve_loop(ProbeUI &ui);
+
+void on_wtf_crash(const char *msg)
+{
+    if (g_probe_ui) {
+        ui_line(*g_probe_ui, std::string("WTF CRASH: ") + (msg ? msg : "(null)"));
+        if (g_probe_ui->http) {
+            os9_http_log_set_status(g_probe_ui->http, 1, g_probe_ui->passed, g_probe_ui->failed + 1, 1);
+        }
+        if (g_probe_ui->log) {
+            std::fflush(g_probe_ui->log);
+        }
+        ui_serve_loop(*g_probe_ui);
+        if (g_probe_ui->http) {
+            os9_http_log_stop(g_probe_ui->http);
+        }
+    }
+    ExitToShell();
+}
+
+void ui_step(ProbeUI &ui, const char *step)
+{
+    ui_line(ui, std::string("... ") + step);
+    EventRecord ev;
+    WaitNextEvent(everyEvent, &ev, 0, nullptr);
+}
+
 void ui_redraw(ProbeUI &ui)
 {
     if (!ui.win) return;
@@ -128,9 +159,18 @@ bool load_icu_data_into_tempmem(std::string &detail)
         detail = "TempMem mmap failed";
         return false;
     }
-    size_t got = std::fread(s_icu_buf, 1, static_cast<size_t>(sz), fp);
+    size_t total = static_cast<size_t>(sz);
+    size_t got = 0;
+    uint8_t *dst = static_cast<uint8_t *>(s_icu_buf);
+    while (got < total) {
+        size_t chunk = (total - got) > (512u * 1024u) ? (512u * 1024u) : (total - got);
+        size_t n = std::fread(dst + got, 1, chunk, fp);
+        if (n == 0) break;
+        got += n;
+        if (g_probe_ui && g_probe_ui->http) os9_http_log_poll(g_probe_ui->http);
+    }
     std::fclose(fp);
-    if (got != static_cast<size_t>(sz)) {
+    if (got != total) {
         detail = "short read";
         return false;
     }
@@ -168,6 +208,7 @@ int main()
 {
     SetApplLimit(GetApplLimit() - 1024 * 1024);
     MaxApplZone();
+    os9_refresh_main_stack_bounds();
     InitGraf(&qd.thePort);
     InitFonts();
     InitWindows();
@@ -177,6 +218,8 @@ int main()
     InitCursor();
 
     ProbeUI ui;
+    g_probe_ui = &ui;
+    os9_wtf_set_crash_handler(on_wtf_crash);
     ui.log = std::fopen("WTFProbe.log", "w");
     ui.http = os9_http_log_start(kHttpPort);
 
@@ -213,11 +256,13 @@ int main()
     ui_line(ui, buf);
 
     // 1. Load big-endian ICU data into TempMem
+    ui_step(ui, "step 1: loading icudt74b.dat into TempMem");
     std::string icu_detail;
     bool icu_data_ok = load_icu_data_into_tempmem(icu_detail);
     ui_check(ui, "icu74b-tempmem-load", icu_data_ok, icu_detail);
 
     // 2. ICU UTF-8 <-> UTF-16BE conversion + Unicode case folding via icudt74b.dat
+    ui_step(ui, "step 2: ICU UTF-8/UTF-16BE + case folding");
     bool icu_conv_ok = false;
     std::string conv_detail;
     {
@@ -241,10 +286,12 @@ int main()
     ui_check(ui, "icu-utf8-utf16be-case", icu_conv_ok, conv_detail);
 
     // 3. Initialize WTF threading + main thread + run loop
+    ui_step(ui, "step 3: WTF::initialize + initializeMainThread");
     WTF::initialize();
     WTF::initializeMainThread();
 
     // 4. WTF::String + StringBuilder + Base64
+    ui_step(ui, "step 4: WTF::String/StringBuilder/Base64");
     bool str_ok = false;
     {
         WTF::String s = WTF::String::fromUTF8("Hello, Mac OS 9!");
@@ -272,6 +319,7 @@ int main()
     ui_check(ui, "wtf-atomstring-intern", atom_ok);
 
     // 6. WTF::URL / URLParser
+    ui_step(ui, "step 6: WTF::URLParser");
     bool url_ok = false;
     std::string url_detail;
     {
@@ -289,6 +337,7 @@ int main()
     ui_check(ui, "wtf-url-parser", url_ok, url_detail);
 
     // 7. WTF::RunLoop dispatch (generic RunLoop)
+    ui_step(ui, "step 7: WTF::RunLoop dispatch");
     bool rl_ok = false;
     {
         int dispatched = 0;
@@ -303,6 +352,7 @@ int main()
     ui_check(ui, "wtf-runloop-dispatch", rl_ok);
 
     // 8. WTF::Lock + WTF::Condition + Thread::create + StackBounds
+    ui_step(ui, "step 8: WTF::Lock/Condition/Thread::create");
     bool sync_ok = false;
     std::string sync_detail;
     {

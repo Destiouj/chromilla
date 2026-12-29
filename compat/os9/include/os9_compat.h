@@ -17,6 +17,14 @@ extern "C" {
  * address (stack grows downward on PowerPC). */
 void os9_thread_stack_bounds(void **origin, void **end);
 
+/* Re-reads StackSpace() for the main thread after SetApplLimit()/MaxApplZone(). */
+void os9_refresh_main_stack_bounds(void);
+
+/* Optional hook invoked by WebKit WTFCrash() on Mac OS 9 so probes can log
+ * and serve assertion failures over HTTP instead of triggering a Type 2 bomb. */
+void os9_wtf_set_crash_handler(void (*handler)(const char *msg));
+void os9_wtf_report_crash(const char *msg);
+
 /* Cooperative yield helper: yields to ready Thread Manager threads without
  * starving the Mac OS 9 event loop. */
 void os9_thread_yield(void);

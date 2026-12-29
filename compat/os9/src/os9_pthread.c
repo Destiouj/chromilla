@@ -51,19 +51,37 @@ static int g_tls_used[OS9_MAX_TLS_KEYS];
 static void (*g_tls_dtor[OS9_MAX_TLS_KEYS])(void *);
 static int g_main_initialized = 0;
 
+static void (*g_crash_handler)(const char *) = NULL;
+
+void os9_wtf_set_crash_handler(void (*handler)(const char *msg))
+{
+    g_crash_handler = handler;
+}
+
+void os9_wtf_report_crash(const char *msg)
+{
+    if (g_crash_handler) {
+        g_crash_handler(msg ? msg : "WTFCrash");
+    }
+}
+
+void os9_refresh_main_stack_bounds(void)
+{
+    volatile char stack_anchor = 0;
+    g_threads[0].in_use = 1;
+    g_threads[0].mac_id = kMacApplicationThreadID;
+    GetCurrentThread(&g_threads[0].mac_id);
+    g_threads[0].stack_origin = (void *)((uintptr_t)&stack_anchor + 65536u);
+    g_threads[0].stack_size = (size_t)StackSpace() + 65536u;
+    g_main_initialized = 1;
+}
+
 static void ensure_main_thread(void)
 {
     if (g_main_initialized) {
         return;
     }
-    volatile char stack_anchor = 0;
-    g_threads[0].in_use = 1;
-    g_threads[0].mac_id = kMacApplicationThreadID;
-    GetCurrentThread(&g_threads[0].mac_id);
-    /* Approximate main stack top near startup; StackSpace() gives remaining bytes. */
-    g_threads[0].stack_origin = (void *)((uintptr_t)&stack_anchor + 65536u);
-    g_threads[0].stack_size = (size_t)StackSpace() + 65536u;
-    g_main_initialized = 1;
+    os9_refresh_main_stack_bounds();
 }
 
 static int current_slot_index(void)
@@ -275,7 +293,7 @@ int pthread_mutexattr_settype(pthread_mutexattr_t *attr, int type)
  * between yields. We store lock state cleanly in a small side-table keyed by
  * mutex pointer so it works identically regardless of newlib's pthread_mutex_t
  * struct layout. */
-#define OS9_MAX_LOCKS 256
+#define OS9_MAX_LOCKS 2048
 
 typedef struct Os9LockState {
     const void *key;
