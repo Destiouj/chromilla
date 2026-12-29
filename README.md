@@ -8,11 +8,22 @@ A staged native port of **WebKit (WTF + JavaScriptCore CLoop + WebCore Cairo + W
 
 See [docs/PORTING-MACOS9.md](docs/PORTING-MACOS9.md) for full technical notes.
 
-- [x] **Stage 0 — Toolchain, `compat/os9`, & `ChromillaProbe`:** Retro68 GCC 16.1.0 C++20 CI pipeline, Classic Mac OS 9 POSIX/TempMem `mmap`/`ThreadsLib` `pthread`/`clock_gettime`/`getentropy` shim, and a Mac OS 9 PEF C++20 probe app.
-- [ ] **Stage 1 — WebKit `WTF` (`libWTF.a` + `wtf_probe`):** Port `Source/WTF` from WebKitGTK 2.44.4 with `USE_SYSTEM_MALLOC=1`, `OS(MACOS9)` `RunLoop` (`WaitNextEvent`), `OSAllocator` (`TempNewHandle`), and `ThreadingOS9`.
-- [ ] **Stage 2 — `JavaScriptCore` (`ENABLE_C_LOOP=ON`, `ENABLE_JIT=OFF`) + `jsc_probe`:** Portable C++20 LLInt CLoop interpreter running ES2023+ on PPC32 Big-Endian with zero assembly and big-endian ICU data.
+- [x] **Stage 0 — Toolchain, `compat/os9`, & `ChromillaProbe`:** Passed **9/9** on Classic Mac OS 9 (`192.168.1.35`, 435 MB TempMem free). Retro68 GCC 16.1.0 C++20 CI pipeline, Classic Mac OS 9 POSIX/TempMem `mmap`/`ThreadsLib` `pthread`/`clock_gettime`/`getentropy` shim, and Open Transport HTTP log server on `:8080`.
+- [x] **Stage 1 — WebKit `WTF` (`libWTF.a` + `WTFProbe`):** Passed **9/9** on Classic Mac OS 9 (`192.168.1.35`). ICU4C 74.2 PPC32 BE (`icudt74b.dat` in TempMem) + WebKitGTK 2.44.4 `Source/WTF` (`USE_SYSTEM_MALLOC=1`, `OS(MACOS9)` `RunLoop`, `OSAllocator`, `ThreadingPOSIX`).
+- [ ] **Stage 2 — `JavaScriptCore` (`ENABLE_C_LOOP=ON`, `ENABLE_JIT=OFF`) + `JSCProbe`:** Built & published as `v0.3.0-stage2`; verifying ES2023+ / `Intl` / microtasks / `Proxy` / GC stress on Mac OS 9 (`192.168.1.35`).
 - [ ] **Stage 3 — `WebCore` (HTML/CSS/DOM/Layout) + Cairo software rasterizer → QuickDraw `GWorld` + Open Transport / Mbed TLS + Milla AuBL blocker.**
 - [ ] **Stage 4 — `WebKitLegacy` + Milla Classic Mac OS 9 shell (tabs, menus, Appearance Manager, QuickTime 6 H.264/Opus streaming, `.hqx`/`.sea.bin`).**
+
+## Pulling Test Logs Over HTTP
+
+Every probe (`ChromillaProbe`, `WTFProbe`, `JSCProbe`) runs a built-in Open Transport HTTP server on port `8080` (with CORS + `no-store` headers and `HEAD` support):
+
+```bash
+curl http://<mac-ip>:8080/        # Live auto-refreshing HTML log viewer
+curl http://<mac-ip>:8080/log     # Plain-text log output (also /log.txt)
+curl http://<mac-ip>:8080/status  # JSON {stage, passed, failed, done, log_bytes}
+curl http://<mac-ip>:8080/quit    # Remote clean exit
+```
 
 ## Building
 

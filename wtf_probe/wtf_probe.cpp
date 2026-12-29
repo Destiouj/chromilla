@@ -99,8 +99,11 @@ void ui_redraw(ProbeUI &ui)
     EraseRect(&bounds);
     TextFont(4);
     TextSize(9);
+    constexpr size_t kMaxVisible = 31;
+    size_t start = ui.lines.size() > kMaxVisible ? (ui.lines.size() - kMaxVisible) : 0;
     short y = 14;
-    for (const auto &line : ui.lines) {
+    for (size_t i = start; i < ui.lines.size(); ++i) {
+        const auto &line = ui.lines[i];
         MoveTo(8, y);
         DrawText(const_cast<char *>(line.data()), 0, static_cast<short>(line.size()));
         y += 12;
@@ -119,6 +122,10 @@ void ui_line(ProbeUI &ui, const std::string &line)
     }
     ui.lines.push_back(line);
     if (!ui.win) return;
+    if (ui.lines.size() > 31) {
+        ui_redraw(ui);
+        return;
+    }
     SetPort(ui.win);
     TextFont(4);
     TextSize(9);

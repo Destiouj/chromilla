@@ -50,6 +50,10 @@ static ProbeUI *g_probe_ui = nullptr;
 void ui_redraw(ProbeUI &ui)
 {
     if (!ui.win) return;
+    if (ui.lines.size() > 31) {
+        ui_redraw(ui);
+        return;
+    }
     SetPort(ui.win);
     Rect bounds = ui.win->portRect;
     EraseRect(&bounds);
@@ -78,6 +82,10 @@ void ui_line(ProbeUI &ui, const std::string &line)
     }
     ui.lines.push_back(line);
     if (!ui.win) return;
+    if (ui.lines.size() > 31) {
+        ui_redraw(ui);
+        return;
+    }
     SetPort(ui.win);
     TextFont(4);
     TextSize(9);
@@ -154,7 +162,7 @@ void ui_serve_loop(ProbeUI &ui)
 
 void on_wtf_trace(const char *msg)
 {
-    if (g_probe_ui && msg) {
+    if (g_probe_ui && msg && os9_is_main_thread()) {
         ui_step(*g_probe_ui, msg);
     }
 }
@@ -377,6 +385,20 @@ int main()
              "JSON.stringify(JSON.parse('{\"a\":[1,true,null,\"ok\"]}')) === '{\"a\":[1,true,null,\"ok\"]}' && '\\u00c9cole'.toLowerCase() === '\\u00e9cole' && [...'a\\u{1f600}'].length === 2"},
             {"jsc-intl-date",
              "new Date(Date.UTC(2000, 0, 2)).toISOString() === '2000-01-02T00:00:00.000Z' && new Intl.NumberFormat('en-US').format(1234567) === '1,234,567'"},
+            {"jsc-intl-datetime-collator",
+             "new Intl.DateTimeFormat('en-US',{timeZone:'UTC',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(Date.UTC(2026,11,29))) === '12/29/2026' && new Intl.Collator('fr').compare('a','\\u00e9') < 0 && new Intl.PluralRules('en-US').select(1) === 'one'"},
+            {"jsc-promise-microtasks",
+             "(() => { let out = ''; Promise.resolve('a').then(v => { out += v; return 'b'; }).then(v => { out += v; }); (async () => { const x = await Promise.all([1,2,3]); out += x.reduce((a,b)=>a+b,0); })(); return out === ''; })()"},
+            {"jsc-proxy-reflect-symbol",
+             "(() => { const sym = Symbol('s'); const t = { a: 1, [sym]: 41 }; const p = new Proxy(t, { get(o, k, r) { return Reflect.get(o, k, r) + (k === 'a' ? 1 : 0); } }); const obj = { [Symbol.toPrimitive]() { return 40; } }; return p.a === 2 && p[sym] === 41 && (obj + 2) === 42; })()"},
+            {"jsc-weakmap-weakset",
+             "(() => { const wm = new WeakMap(), ws = new WeakSet(); const k = {}; wm.set(k, 99); ws.add(k); const ok = wm.get(k) === 99 && ws.has(k); wm.delete(k); ws.delete(k); return ok && !wm.has(k) && !ws.has(k); })()"},
+            {"jsc-eval-new-function",
+             "eval('6 * 7') === 42 && new Function('a', 'b', 'return a + b')(19, 23) === 42"},
+            {"jsc-try-catch-finally-throw",
+             "(() => { let fin = 0, msg = ''; try { throw new TypeError('boom'); } catch (e) { msg = e.message; } finally { fin = 1; } let rec = 0; try { (function r(){ return r(); })(); } catch (e) { rec = e instanceof RangeError ? 1 : 0; } return msg === 'boom' && fin === 1 && rec === 1; })()"},
+            {"jsc-es2023-array-methods",
+             "(() => { const a = [3, 1, 2]; const s = a.toSorted(); const r = a.toReversed(); return a[0] === 3 && s.join(',') === '1,2,3' && r.join(',') === '2,1,3' && a.at(-1) === 2 && a.findLast(x => x > 1) === 2 && Object.hasOwn(a, 0) && 'a-b-c'.replaceAll('-', ':') === 'a:b:c'; })()"},
             {"jsc-gc-stress-20k",
              "(() => { let k = 0; for (let i = 0; i < 20000; i++) { const o = { i, s: 'v' + i }; o.self = o; k += o.i & 1; } return k === 10000; })()"},
         };
@@ -386,6 +408,21 @@ int main()
             detail.clear();
             bool ok = eval_expect_true(ctx, t.expr, detail);
             ui_check(ui, t.name, ok, detail);
+        }
+
+        // Drain microtasks queued by jsc-promise-microtasks
+        {
+            ui_step(ui, "jsc-promise-microtask-drain");
+            detail.clear();
+            const char *drain =
+                "globalThis.__mt = '';"
+                "Promise.resolve('a').then(v => { __mt += v; return 'b'; }).then(v => { __mt += v; });"
+                "(async () => { const x = await Promise.all([1, 2, 3]); __mt += x.reduce((p, q) => p + q, 0); })();"
+                "true";
+            std::string tmp;
+            eval_expect_true(ctx, drain, tmp);
+            bool ok = eval_expect_true(ctx, "globalThis.__mt === 'ab6'", detail);
+            ui_check(ui, "jsc-promise-microtask-drain", ok, detail);
         }
 
         // Explicit full GC cycle

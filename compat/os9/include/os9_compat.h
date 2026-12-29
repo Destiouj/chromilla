@@ -25,6 +25,9 @@ void os9_refresh_main_stack_bounds(void);
 void os9_wtf_set_crash_handler(void (*handler)(const char *msg));
 void os9_wtf_report_crash(const char *msg);
 
+/* Returns 1 when called on the main application thread, 0 on a worker thread. */
+int os9_is_main_thread(void);
+
 /* Cooperative yield helper: yields to ready Thread Manager threads without
  * starving the Mac OS 9 event loop. */
 void os9_thread_yield(void);

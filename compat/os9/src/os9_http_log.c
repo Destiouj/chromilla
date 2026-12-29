@@ -232,51 +232,111 @@ static void close_worker(Os9HttpLogServer *s)
 
 static void build_response(Os9HttpLogServer *s)
 {
-    int want_status = 0;
-    int want_quit = 0;
-    if (strncmp(s->req, "GET /status", 11) == 0) {
-        want_status = 1;
-    } else if (strncmp(s->req, "GET /quit", 9) == 0) {
-        want_quit = 1;
+    int is_head = (strncmp(s->req, "HEAD ", 5) == 0);
+    const char *path = s->req;
+    const char *sp = strchr(s->req, ' ');
+    if (sp) path = sp + 1;
+
+    int want_status = (strncmp(path, "/status", 7) == 0);
+    int want_quit = (strncmp(path, "/quit", 5) == 0);
+    int want_html = (strncmp(path, "/ ", 2) == 0 || strncmp(path, "/\r", 2) == 0 ||
+                     strncmp(path, "/\n", 2) == 0 || strncmp(path, "/index.html", 11) == 0);
+    if (want_quit) {
         s->quit_requested = 1;
     }
 
     if (want_status) {
         char body[256];
         int blen = snprintf(body, sizeof(body),
-                            "{\"stage\":%d,\"passed\":%d,\"failed\":%d,\"done\":%s}\n",
-                            s->stage, s->passed, s->failed, s->done ? "true" : "false");
+                            "{\"stage\":%d,\"passed\":%d,\"failed\":%d,\"done\":%s,\"log_bytes\":%lu}\n",
+                            s->stage, s->passed, s->failed, s->done ? "true" : "false",
+                            (unsigned long)s->log_len);
         if (blen < 0) blen = 0;
+        if ((size_t)blen >= sizeof(body)) blen = (int)sizeof(body) - 1;
         int n = snprintf(s->resp_buf, sizeof(s->resp_buf),
                          "HTTP/1.0 200 OK\r\n"
                          "Content-Type: application/json\r\n"
+                         "Access-Control-Allow-Origin: *\r\n"
+                         "Cache-Control: no-store\r\n"
                          "Content-Length: %d\r\n"
                          "Connection: close\r\n\r\n%s",
-                         blen, body);
-        s->resp_len = (n > 0) ? (size_t)n : 0;
+                         blen, is_head ? "" : body);
+        s->resp_len = (n > 0 && (size_t)n < sizeof(s->resp_buf)) ? (size_t)n : (n > 0 ? sizeof(s->resp_buf) - 1 : 0);
     } else if (want_quit) {
         const char *body = "ChromillaProbe quitting.\n";
         int n = snprintf(s->resp_buf, sizeof(s->resp_buf),
                          "HTTP/1.0 200 OK\r\n"
-                         "Content-Type: text/plain\r\n"
+                         "Content-Type: text/plain; charset=utf-8\r\n"
+                         "Access-Control-Allow-Origin: *\r\n"
+                         "Cache-Control: no-store\r\n"
                          "Content-Length: %lu\r\n"
                          "Connection: close\r\n\r\n%s",
-                         (unsigned long)strlen(body), body);
-        s->resp_len = (n > 0) ? (size_t)n : 0;
+                         (unsigned long)strlen(body), is_head ? "" : body);
+        s->resp_len = (n > 0 && (size_t)n < sizeof(s->resp_buf)) ? (size_t)n : (n > 0 ? sizeof(s->resp_buf) - 1 : 0);
+    } else if (want_html) {
+        static const char kHead[] =
+            "<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
+            "<title>Chromilla Probe Log</title>";
+        static const char kTail[] = "</pre></body></html>\n";
+        char mid[320];
+        int mlen = snprintf(mid, sizeof(mid),
+                            "%s</head><body style=\"font-family:monospace;padding:12px;\">"
+                            "<h3>Chromilla Stage %d &mdash; %d passed, %d failed (%s)</h3>"
+                            "<p><a href=\"/log\">/log</a> | <a href=\"/status\">/status</a> | <a href=\"/quit\">/quit</a></p><pre>",
+                            s->done ? "" : "<meta http-equiv=\"refresh\" content=\"3\">",
+                            s->stage, s->passed, s->failed, s->done ? "done" : "running");
+        if (mlen < 0) mlen = 0;
+        if ((size_t)mlen >= sizeof(mid)) mlen = (int)sizeof(mid) - 1;
+        size_t head_len = sizeof(kHead) - 1;
+        size_t tail_len = sizeof(kTail) - 1;
+        size_t max_body = sizeof(s->resp_buf) - 512u;
+        size_t max_log = (max_body > head_len + (size_t)mlen + tail_len)
+                             ? (max_body - head_len - (size_t)mlen - tail_len)
+                             : 0u;
+        size_t copy = s->log_len < max_log ? s->log_len : max_log;
+        size_t body_len = head_len + (size_t)mlen + copy + tail_len;
+        int hdr = snprintf(s->resp_buf, sizeof(s->resp_buf),
+                           "HTTP/1.0 200 OK\r\n"
+                           "Content-Type: text/html; charset=utf-8\r\n"
+                           "Access-Control-Allow-Origin: *\r\n"
+                           "Cache-Control: no-store\r\n"
+                           "Content-Length: %lu\r\n"
+                           "Connection: close\r\n\r\n",
+                           (unsigned long)body_len);
+        if (hdr < 0) hdr = 0;
+        if (is_head) {
+            s->resp_len = (size_t)hdr;
+        } else {
+            size_t pos = (size_t)hdr;
+            memcpy(s->resp_buf + pos, kHead, head_len); pos += head_len;
+            memcpy(s->resp_buf + pos, mid, (size_t)mlen); pos += (size_t)mlen;
+            if (copy) {
+                memcpy(s->resp_buf + pos, s->log_buf, copy);
+                pos += copy;
+            }
+            memcpy(s->resp_buf + pos, kTail, tail_len); pos += tail_len;
+            s->resp_len = pos;
+        }
     } else {
         int hdr = snprintf(s->resp_buf, sizeof(s->resp_buf),
                            "HTTP/1.0 200 OK\r\n"
                            "Content-Type: text/plain; charset=utf-8\r\n"
+                           "Access-Control-Allow-Origin: *\r\n"
+                           "Cache-Control: no-store\r\n"
                            "Content-Length: %lu\r\n"
                            "Connection: close\r\n\r\n",
                            (unsigned long)s->log_len);
         if (hdr < 0) hdr = 0;
-        size_t copy = s->log_len;
-        if ((size_t)hdr + copy > sizeof(s->resp_buf)) {
-            copy = sizeof(s->resp_buf) - (size_t)hdr;
+        if (is_head) {
+            s->resp_len = (size_t)hdr;
+        } else {
+            size_t copy = s->log_len;
+            if ((size_t)hdr + copy > sizeof(s->resp_buf)) {
+                copy = sizeof(s->resp_buf) - (size_t)hdr;
+            }
+            memcpy(s->resp_buf + hdr, s->log_buf, copy);
+            s->resp_len = (size_t)hdr + copy;
         }
-        memcpy(s->resp_buf + hdr, s->log_buf, copy);
-        s->resp_len = (size_t)hdr + copy;
     }
     s->resp_sent = 0;
 }

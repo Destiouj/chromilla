@@ -157,6 +157,11 @@ static void *os9_thread_trampoline(void *param)
     return res;
 }
 
+int os9_is_main_thread(void)
+{
+    return current_slot_index() == 0;
+}
+
 void os9_thread_yield(void)
 {
     YieldToAnyThread();
