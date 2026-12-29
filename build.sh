@@ -9,8 +9,8 @@ mode=${1:-ppc}
 
 case "$mode" in
     ppc)
-        retro=$("$here/toolchain/find.sh")
-        tc="$retro/powerpc-apple-macos/cmake/retroppc.toolchain.cmake"
+        . "$here/toolchain/find.sh"
+        tc="$RETRO68/powerpc-apple-macos/cmake/retroppc.toolchain.cmake"
         if [ ! -f "$tc" ]; then
             echo "error: Retro68 PPC toolchain file not found at $tc" >&2
             echo "Run toolchain/build.sh first." >&2
