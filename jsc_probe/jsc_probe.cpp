@@ -81,16 +81,36 @@ void ui_line(ProbeUI &ui, const std::string &line)
     DrawText(const_cast<char *>(line.data()), 0, static_cast<short>(line.size()));
 }
 
+void ui_pump_events(ProbeUI &ui, int max_iters)
+{
+    EventRecord ev;
+    for (int i = 0; i < max_iters; ++i) {
+        if (ui.http) os9_http_log_poll(ui.http);
+        if (!WaitNextEvent(everyEvent, &ev, 0, nullptr)) break;
+        if (ev.what == updateEvt) {
+            WindowPtr w = reinterpret_cast<WindowPtr>(ev.message);
+            BeginUpdate(w);
+            if (w == ui.win) ui_redraw(ui);
+            EndUpdate(w);
+        }
+    }
+}
+
+void ui_commit_log(ProbeUI &ui)
+{
+    if (ui.log) {
+        std::fflush(ui.log);
+        std::fclose(ui.log);
+        ui.log = std::fopen("JSCProbe.log", "a");
+    }
+}
+
 void ui_step(ProbeUI &ui, const char *step)
 {
     ui_line(ui, std::string("... ") + step);
-    EventRecord ev;
-    if (WaitNextEvent(everyEvent, &ev, 0, nullptr) && ev.what == updateEvt) {
-        WindowPtr w = reinterpret_cast<WindowPtr>(ev.message);
-        BeginUpdate(w);
-        if (w == ui.win) ui_redraw(ui);
-        EndUpdate(w);
-    }
+    ui_commit_log(ui);
+    ui_redraw(ui);
+    ui_pump_events(ui, 6);
 }
 
 void ui_check(ProbeUI &ui, const char *name, bool ok, const std::string &detail = "")
@@ -103,6 +123,8 @@ void ui_check(ProbeUI &ui, const char *name, bool ok, const std::string &detail 
     if (ui.http) {
         os9_http_log_set_status(ui.http, 2, ui.passed, ui.failed, 0);
     }
+    ui_commit_log(ui);
+    ui_redraw(ui);
 }
 
 void ui_serve_loop(ProbeUI &ui)
@@ -263,9 +285,15 @@ int main()
                (static_cast<unsigned long>(TickCount()) - t0) < 90u) {
             os9_http_log_poll(ui.http);
             EventRecord ev;
-            WaitNextEvent(everyEvent, &ev, 1, nullptr);
+            if (WaitNextEvent(everyEvent, &ev, 1, nullptr) && ev.what == updateEvt) {
+                WindowPtr w = reinterpret_cast<WindowPtr>(ev.message);
+                BeginUpdate(w);
+                if (w == ui.win) ui_redraw(ui);
+                EndUpdate(w);
+            }
         }
     }
+    ui_pump_events(ui, 10);
 
     char buf[200];
     std::snprintf(buf, sizeof(buf),
@@ -278,20 +306,29 @@ int main()
                   static_cast<unsigned long>(os9_free_temp_mem() / 1024),
                   static_cast<long>(StackSpace() / 1024));
     ui_line(ui, buf);
+    ui_redraw(ui);
+    ui_commit_log(ui);
 
     // 1. Load ICU data
     ui_step(ui, "step 1: loading icudt74b.dat into TempMem");
     std::string detail;
     bool icu_ok = load_icu_data_into_tempmem(detail);
     ui_check(ui, "icu74b-tempmem-load", icu_ok, detail);
+    ui_redraw(ui);
+    ui_commit_log(ui);
 
-    // 2. Initialize WTF + JSC
-    ui_step(ui, "step 2: WTF::initialize + JSC::initialize + JSGlobalContextCreate");
+    // 2. Initialize WTF + JSC (granular checkpoints)
+    ui_step(ui, "step 2a: WTF::initialize()");
     WTF::initialize();
+    ui_step(ui, "step 2b: WTF::initializeMainThread()");
     WTF::initializeMainThread();
+    ui_step(ui, "step 2c: JSC::initialize()");
     JSC::initialize();
+    ui_step(ui, "step 2d: JSGlobalContextCreate()");
     JSGlobalContextRef ctx = JSGlobalContextCreate(nullptr);
     ui_check(ui, "jsc-vm-context-create", ctx != nullptr);
+    ui_redraw(ui);
+    ui_commit_log(ui);
 
     if (ctx) {
         struct JsTest {
@@ -299,6 +336,7 @@ int main()
             const char *expr;
         };
         static const JsTest kTests[] = {
+            {"jsc-hello-1plus1", "1 + 1 === 2"},
             {"jsc-arith-ieee754",
              "(0.1 + 0.2).toFixed(2) === '0.30' && (2 ** 53 + 1) === 2 ** 53 && (7 / 2 | 0) === 3 && Math.hypot(3, 4) === 5"},
             {"jsc-cloop-loop-closures",

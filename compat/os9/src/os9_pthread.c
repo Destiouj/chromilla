@@ -68,11 +68,24 @@ void os9_wtf_report_crash(const char *msg)
 void os9_refresh_main_stack_bounds(void)
 {
     volatile char stack_anchor = 0;
+    uintptr_t sp = (uintptr_t)&stack_anchor;
+    /* Classic Mac OS 9 low-memory global CurStackBase lives at 0x0908.
+     * Never overshoot past CurStackBase or conservative GC stack scanning
+     * will read past the application partition into system memory! */
+    uintptr_t cur_base = *(const volatile uintptr_t *)0x0908u;
+    uintptr_t origin;
+    if (cur_base >= sp && cur_base <= sp + (512u * 1024u)) {
+        origin = cur_base & ~(uintptr_t)3u;
+    } else {
+        origin = (sp + 1024u) & ~(uintptr_t)3u;
+    }
+    size_t free_stack = (size_t)StackSpace();
+    size_t used_stack = (origin > sp) ? (size_t)(origin - sp) : 0u;
     g_threads[0].in_use = 1;
     g_threads[0].mac_id = kMacApplicationThreadID;
     GetCurrentThread(&g_threads[0].mac_id);
-    g_threads[0].stack_origin = (void *)((uintptr_t)&stack_anchor + 65536u);
-    g_threads[0].stack_size = (size_t)StackSpace() + 65536u;
+    g_threads[0].stack_origin = (void *)origin;
+    g_threads[0].stack_size = used_stack + free_stack;
     g_main_initialized = 1;
 }
 
@@ -517,14 +530,14 @@ int pthread_once(pthread_once_t *once_control, void (*init_routine)(void))
     if (!once_control || !init_routine) return EINVAL;
     /* Use byte 0 regardless of newlib struct layout (PTHREAD_ONCE_INIT is {1,0} or {0}).
      * Track completed pointers in a small static set so it's 100% layout-independent. */
-    static const void *done_ptrs[128];
+    static const void *done_ptrs[1024];
     static int done_count = 0;
     for (int i = 0; i < done_count; ++i) {
         if (done_ptrs[i] == once_control) {
             return 0;
         }
     }
-    if (done_count < 128) {
+    if (done_count < 1024) {
         done_ptrs[done_count++] = once_control;
     }
     init_routine();

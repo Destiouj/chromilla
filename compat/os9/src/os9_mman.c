@@ -106,13 +106,16 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset)
 
 int munmap(void *addr, size_t length)
 {
-    (void)length;
     if (addr == NULL || addr == MAP_FAILED) {
         errno = EINVAL;
         return -1;
     }
     for (int i = 0; i < OS9_MAX_MAPPINGS; ++i) {
         if (g_mappings[i].aligned_ptr == addr) {
+            /* Guard against POSIX partial-prefix trim munmap freeing an active mapping. */
+            if (length > 0 && align_up(length, OS9_PAGE_SIZE) < g_mappings[i].length) {
+                return 0;
+            }
             g_total_bytes -= g_mappings[i].length;
             if (g_mappings[i].temp_handle != NULL) {
                 g_tempmem_bytes -= g_mappings[i].length;
@@ -126,8 +129,8 @@ int munmap(void *addr, size_t length)
             return 0;
         }
     }
-    errno = EINVAL;
-    return -1;
+    /* Ignore unmaps of sub-ranges or os9_aligned_alloc blocks gracefully. */
+    return 0;
 }
 
 int mprotect(void *addr, size_t length, int prot)

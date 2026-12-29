@@ -201,6 +201,17 @@
  #elif OS(WINDOWS)
  
  inline size_t systemPageSize()
+--- a/Source/WTF/wtf/PlatformHave.h
++++ b/Source/WTF/wtf/PlatformHave.h
+@@ -256,7 +256,7 @@
+ 
+ #endif
+ 
+-#if COMPILER(GCC_COMPATIBLE)
++#if COMPILER(GCC_COMPATIBLE) && !OS(MACOS9)
+ #define HAVE_COMPUTED_GOTO 1
+ #endif
+ 
 --- a/Source/WTF/wtf/PlatformOS.h
 +++ b/Source/WTF/wtf/PlatformOS.h
 @@ -116,6 +116,11 @@
@@ -482,6 +493,36 @@
  #include <wtf/FileSystem.h>
  
  #include <dirent.h>
+--- a/Source/WTF/wtf/posix/OSAllocatorPOSIX.cpp
++++ b/Source/WTF/wtf/posix/OSAllocatorPOSIX.cpp
+@@ -25,6 +25,10 @@
+ #include "config.h"
+ #include <wtf/OSAllocator.h>
+ 
++#if OS(MACOS9)
++#include <os9_compat.h>
++#include <string.h>
++#endif
+ #include <errno.h>
+ #include <sys/mman.h>
+ #include <wtf/Assertions.h>
+@@ -180,6 +184,16 @@
+ #endif
+ 
+     return aligned;
++#elif OS(MACOS9)
++    UNUSED_PARAM(usage);
++    UNUSED_PARAM(writable);
++    UNUSED_PARAM(executable);
++    UNUSED_PARAM(jitCageEnabled);
++    UNUSED_PARAM(includesGuardPages);
++    void* p = os9_aligned_alloc(alignment, bytes);
++    if (p)
++        memset(p, 0, bytes);
++    return p;
+ #else
+ #if HAVE(MAP_ALIGNED)
+ #ifndef MAP_NORESERVE
 --- a/Source/WTF/wtf/posix/ThreadingPOSIX.cpp
 +++ b/Source/WTF/wtf/posix/ThreadingPOSIX.cpp
 @@ -30,6 +30,9 @@
