@@ -1,0 +1,81 @@
+/* Classic Mac OS 9 <condition_variable> wrapper for Retro68 GCC 16.1.0
+ * (built without gthreads). Backed by cooperative os9_pthread.c condvars. */
+#ifndef CHROMILLA_OS9_STD_CONDITION_VARIABLE_H_
+#define CHROMILLA_OS9_STD_CONDITION_VARIABLE_H_
+
+#include_next <condition_variable>
+
+#if !defined(_GLIBCXX_HAS_GTHREADS)
+
+#include <chrono>
+#include <mutex>
+#include <os9_compat.h>
+#include <pthread.h>
+#include <time.h>
+
+namespace std {
+
+enum class cv_status {
+    no_timeout,
+    timeout
+};
+
+class condition_variable {
+public:
+    using native_handle_type = pthread_cond_t *;
+
+    constexpr condition_variable() noexcept : m_cv{} {}
+    ~condition_variable() = default;
+
+    condition_variable(const condition_variable &) = delete;
+    condition_variable &operator=(const condition_variable &) = delete;
+
+    void notify_one() noexcept { pthread_cond_signal(&m_cv); }
+    void notify_all() noexcept { pthread_cond_broadcast(&m_cv); }
+
+    void wait(unique_lock<mutex> &lock) {
+        pthread_cond_wait(&m_cv, lock.mutex()->native_handle());
+    }
+
+    template <typename Predicate>
+    void wait(unique_lock<mutex> &lock, Predicate pred) {
+        while (!pred()) {
+            wait(lock);
+        }
+    }
+
+    template <typename Rep, typename Period>
+    cv_status wait_for(unique_lock<mutex> &lock, const chrono::duration<Rep, Period> &rel_time) {
+        auto ns = chrono::duration_cast<chrono::nanoseconds>(rel_time);
+        if (ns.count() <= 0) return cv_status::timeout;
+        struct timespec now {};
+        clock_gettime(CLOCK_REALTIME, &now);
+        long long total_ns = static_cast<long long>(now.tv_nsec) + ns.count();
+        struct timespec abs_ts {};
+        abs_ts.tv_sec = now.tv_sec + static_cast<time_t>(total_ns / 1000000000LL);
+        abs_ts.tv_nsec = static_cast<long>(total_ns % 1000000000LL);
+        int rc = pthread_cond_timedwait(&m_cv, lock.mutex()->native_handle(), &abs_ts);
+        return rc == 0 ? cv_status::no_timeout : cv_status::timeout;
+    }
+
+    template <typename Rep, typename Period, typename Predicate>
+    bool wait_for(unique_lock<mutex> &lock, const chrono::duration<Rep, Period> &rel_time, Predicate pred) {
+        while (!pred()) {
+            if (wait_for(lock, rel_time) == cv_status::timeout) {
+                return pred();
+            }
+        }
+        return true;
+    }
+
+    native_handle_type native_handle() noexcept { return &m_cv; }
+
+private:
+    pthread_cond_t m_cv;
+};
+
+} // namespace std
+
+#endif // !_GLIBCXX_HAS_GTHREADS
+
+#endif // CHROMILLA_OS9_STD_CONDITION_VARIABLE_H_
