@@ -316,7 +316,7 @@ int main()
         });
         {
             WTF::Locker locker(lock);
-            cond.wait(locker, [&] { return ready; });
+            cond.wait(lock, [&] { return ready; });
         }
         thread->waitForCompletion();
         sync_ok = (value == 42) && worker_stack_ok;
@@ -330,8 +330,8 @@ int main()
     {
         auto w0 = WTF::WallTime::now();
         auto m0 = WTF::MonotonicTime::now();
-        uint32_t r1 = WTF::cryptographicallyRandomNumber();
-        uint32_t r2 = WTF::cryptographicallyRandomNumber();
+        uint32_t r1 = WTF::cryptographicallyRandomNumber<unsigned>();
+        uint32_t r2 = WTF::cryptographicallyRandomNumber<unsigned>();
         auto m1 = WTF::MonotonicTime::now();
         time_rng_ok = (w0.secondsSinceEpoch().value() > 1000000000.0) &&
                       (m1 >= m0) && (r1 != r2);
