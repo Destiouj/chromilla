@@ -275,9 +275,21 @@ jobs:
         run: |
           export CCACHE_BASEDIR="$PWD"
           ccache -z || true
-          ./build.sh ppc -DCHROMILLA_BUILD_JSC=ON -DICU_PPC_ROOT=/home/runner/.local/opt/icu-ppc
+          cmake -S . -B build/ppc -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$RETRO68/powerpc-apple-macos/cmake/retroppc.toolchain.cmake" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCHROMILLA_BUILD_JSC=ON \
+            -DICU_PPC_ROOT=/home/runner/.local/opt/icu-ppc
+          if [ "${{ inputs.runner }}" = "self-hosted" ]; then
+            # Skip Rez (Boost 1.90 vs 1.83 on Colab); build libJavaScriptCore.a + JSCProbe XCOFF with -k 0 to collect all errors & warm ccache.
+            cmake --build build/ppc --target JavaScriptCore JSCProbe -- -k 0
+          else
+            cmake --build build/ppc
+          fi
           ccache -s || true
-          ls -lh build/ppc/jsc/libJavaScriptCore.a build/ppc/jsc_probe/
+          ls -lh build/ppc/jsc/libJavaScriptCore.a build/ppc/jsc_probe/ || true
       - name: Save JSC ccache (even on partial compile)
         if: always()
         uses: actions/cache/save@v4
@@ -311,13 +323,13 @@ jobs:
             gh release upload "$TAG" \
               build/ppc/jsc_probe/JSCProbe.bin \
               build/ppc/jsc_probe/JSCProbe.dsk \
-              ~/.local/opt/icu-ppc/share/icu/icudt74b.dat \
+              /home/runner/.local/opt/icu-ppc/share/icu/icudt74b.dat \
               --clobber
           else
             gh release create "$TAG" \
               build/ppc/jsc_probe/JSCProbe.bin \
               build/ppc/jsc_probe/JSCProbe.dsk \
-              ~/.local/opt/icu-ppc/share/icu/icudt74b.dat \
+              /home/runner/.local/opt/icu-ppc/share/icu/icudt74b.dat \
               --prerelease \
               --title "Chromilla Stage 2 — JSCProbe CLoop + ICU4C 74.2 BE (Mac OS 9 PPC)" \
               --notes "$NOTES"
