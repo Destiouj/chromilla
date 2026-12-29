@@ -37,7 +37,7 @@ fi
 
 # 1. Build minimal host ICU tools (icupkg, pkgdata, genrb, etc.)
 if [ ! -f "$work/host/bin/icupkg" ]; then
-    mkdir -p "$work/host"
+    mkdir -p "$work/host/data/out/tmp"
     (
         cd "$work/host"
         "$work/icu/source/configure" \
@@ -46,12 +46,13 @@ if [ ! -f "$work/host/bin/icupkg" ]; then
             --disable-extras \
             --disable-icuio \
             --with-data-packaging=archive
-        make -j"$jobs"
+        mkdir -p data/out/tmp data/out/build/icudt74l
+        make -j"$jobs" || make -j1
     )
 fi
 
 # 2. Cross-compile static PPC32 BE ICU libraries using Retro68 GCC 16.1.0
-mkdir -p "$work/ppc"
+mkdir -p "$work/ppc/data/out/tmp"
 export PATH="$RETRO68/bin:$PATH"
 OS9_INC="$here/compat/os9/include"
 
@@ -79,7 +80,8 @@ COMMON_FLAGS="-O2 -I$OS9_INC -DU_STATIC_IMPLEMENTATION -DU_ENABLE_DYLOAD=0 -DU_H
         RANLIB="$RETRO68/bin/powerpc-apple-macos-ranlib" \
         CFLAGS="$COMMON_FLAGS" \
         CXXFLAGS="$COMMON_FLAGS -std=gnu++17"
-    make -j"$jobs"
+    mkdir -p data/out/tmp data/out/build/icudt74b
+    make -j"$jobs" || make -j1
     make install
 )
 

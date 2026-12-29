@@ -118,3 +118,31 @@ jobs:
         with:
           path: ~/.local/opt/icu-ppc
           key: icu-ppc-74.2-${{ runner.os }}-${{ hashFiles('tools/build-icu-ppc.sh') }}
+      - name: Upload ICU PPC artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: chromilla-icu-ppc-74.2
+          path: ~/.local/opt/icu-ppc
+
+  export-retro68:
+    name: Export cached Retro68 toolchain (dispatch only)
+    if: github.event_name == 'workflow_dispatch'
+    needs: toolchain
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore Retro68 cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.local/opt/retro68
+          key: retro68-${{ runner.os }}-${{ hashFiles('toolchain/build.sh') }}
+          fail-on-cache-miss: true
+      - name: Pack Retro68 tarball
+        run: tar -C ~/.local/opt -cf retro68.tar retro68 && ls -lh retro68.tar
+      - name: Upload Retro68 tarball artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: retro68-ppc-linux
+          path: retro68.tar
+          retention-days: 3
