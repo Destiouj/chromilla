@@ -20,6 +20,18 @@
          unsigned offset = offsetTable16()[i];
          if (offset)
              return offset;
+--- a/Source/JavaScriptCore/llint/LowLevelInterpreter.cpp
++++ b/Source/JavaScriptCore/llint/LowLevelInterpreter.cpp
+@@ -426,6 +426,9 @@
+         __opcode: \
+             RECORD_OPCODE_STATS(__opcode);
+ 
++    // Upstream 32_64 CLoop label missing from OpcodeID enum when COMPUTED_GOTO is off:
++    constexpr unsigned llint_throw_stack_overflow_error_from_vm_entry = 0x7FFF0001u;
++
+     // Dispatch to the current PC's bytecode:
+     dispatchOpcode:
+     switch (static_cast<unsigned>(opcode))
 --- a/Source/JavaScriptCore/parser/ParserTokens.h
 +++ b/Source/JavaScriptCore/parser/ParserTokens.h
 @@ -216,6 +216,12 @@
