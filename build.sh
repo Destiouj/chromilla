@@ -9,6 +9,7 @@ mode=${1:-ppc}
 
 case "$mode" in
     ppc)
+        shift || true
         . "$here/toolchain/find.sh"
         tc="$RETRO68/powerpc-apple-macos/cmake/retroppc.toolchain.cmake"
         if [ ! -f "$tc" ]; then
@@ -16,10 +17,16 @@ case "$mode" in
             echo "Run toolchain/build.sh first." >&2
             exit 1
         fi
+        ccache_args=""
+        if command -v ccache >/dev/null 2>&1; then
+            ccache_args="-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
+        fi
         build_dir="$here/build/ppc"
         cmake -S "$here" -B "$build_dir" -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$tc" \
-            -DCMAKE_BUILD_TYPE=Release
+            -DCMAKE_BUILD_TYPE=Release \
+            $ccache_args \
+            "$@"
         cmake --build "$build_dir"
         ls -lh "$build_dir/probe/"
         ;;

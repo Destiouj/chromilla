@@ -5,6 +5,18 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "Runner for Stage 2 JSC build (self-hosted for Colab 8c or ubuntu-latest)"
+        type: choice
+        options:
+          - ubuntu-latest
+          - self-hosted
+        default: ubuntu-latest
+      build_stage2:
+        description: "Run Stage 2 JavaScriptCore CLoop + JSCProbe"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -199,6 +211,114 @@ jobs:
               ~/.local/opt/icu-ppc/share/icu/icudt74b.dat \
               --prerelease \
               --title "Chromilla Stage 1B — WTFProbe + ICU4C 74.2 BE (Mac OS 9 PPC)" \
+              --notes "$NOTES"
+          fi
+
+  stage2-jsc:
+    name: Stage 2 — JavaScriptCore CLoop (libJavaScriptCore.a + JSCProbe PEF)
+    if: github.event_name == 'workflow_dispatch' && inputs.build_stage2
+    needs: [toolchain, icu-ppc]
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
+    timeout-minutes: 180
+    permissions:
+      contents: write
+    env:
+      CCACHE_DIR: ~/.ccache
+      CCACHE_MAXSIZE: 6G
+      CCACHE_COMPRESSION: "true"
+      CCACHE_COMPRESSIONLEVEL: 6
+      CCACHE_COMPILERCHECK: "%compiler% --version"
+      CCACHE_NOHASHDIR: "true"
+      CCACHE_SLOPPINESS: time_macros,include_file_mtime,include_file_ctime
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore Retro68 cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.local/opt/retro68
+          key: retro68-${{ runner.os }}-${{ hashFiles('toolchain/build.sh') }}
+          fail-on-cache-miss: true
+      - name: Ensure Retro68 toolchain path symlink (portable across /home/runner and /root)
+        run: |
+          if [ "$HOME" != "/home/runner" ] && [ -d "$HOME/.local/opt/retro68" ] && [ ! -e /home/runner/.local/opt/retro68 ]; then
+            mkdir -p /home/runner/.local/opt
+            ln -sfn "$HOME/.local/opt/retro68" /home/runner/.local/opt/retro68
+          fi
+      - name: Restore ICU PPC cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.local/opt/icu-ppc
+          key: icu-ppc-74.2-${{ runner.os }}-${{ hashFiles('tools/build-icu-ppc.sh', 'patches/icu/**') }}
+          fail-on-cache-miss: true
+      - name: Restore JSC ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.ccache
+          key: jsc-ccache-${{ runner.os }}-${{ github.sha }}-${{ github.run_id }}
+          restore-keys: |
+            jsc-ccache-${{ runner.os }}-${{ github.sha }}-
+            jsc-ccache-${{ runner.os }}-
+            wtf-ccache-${{ runner.os }}-
+      - name: Install build dependencies
+        run: |
+          SUDO=""
+          if command -v sudo >/dev/null 2>&1 && [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
+          $SUDO apt-get update -q
+          $SUDO apt-get install -y -q $RETRO68_DEPS ccache curl xz-utils patch perl python3 ruby
+      - name: Fetch & patch WebKitGTK 2.44.4
+        run: |
+          chmod +x tools/*.sh toolchain/*.sh build.sh
+          tools/fetch-webkit.sh
+          tools/apply-webkit-patches.sh
+      - name: Configure & build libJavaScriptCore.a + JSCProbe
+        run: |
+          export CCACHE_BASEDIR="$PWD"
+          ccache -z || true
+          ./build.sh ppc -DCHROMILLA_BUILD_JSC=ON
+          ccache -s || true
+          ls -lh build/ppc/jsc/libJavaScriptCore.a build/ppc/jsc_probe/
+      - name: Save JSC ccache (even on partial compile)
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.ccache
+          key: jsc-ccache-${{ runner.os }}-${{ github.sha }}-${{ github.run_id }}
+      - name: Upload Stage 2 JSCProbe artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chromilla-stage2-jscprobe-ppc
+          if-no-files-found: ignore
+          path: |
+            build/ppc/jsc_probe/JSCProbe.bin
+            build/ppc/jsc_probe/JSCProbe.dsk
+            build/ppc/jsc_probe/JSCProbe.APPL
+            build/ppc/jsc_probe/JSCProbe.pef
+            ~/.local/opt/icu-ppc/share/icu/icudt74b.dat
+      - name: Publish pre-release v0.3.0-stage2
+        if: success() && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ ! -f build/ppc/jsc_probe/JSCProbe.bin ]; then
+            echo "JSCProbe.bin not built (likely Boost mismatch on self-hosted); skipping release."
+            exit 0
+          fi
+          TAG="v0.3.0-stage2"
+          NOTES="Stage 2: WebKitGTK 2.44.4 JavaScriptCore CLoop (ENABLE_C_LOOP=ON, ENABLE_JIT=OFF, PPC32 BE) + JSCProbe Mac OS 9 PEF app from commit ${{ github.sha }}."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              build/ppc/jsc_probe/JSCProbe.bin \
+              build/ppc/jsc_probe/JSCProbe.dsk \
+              ~/.local/opt/icu-ppc/share/icu/icudt74b.dat \
+              --clobber
+          else
+            gh release create "$TAG" \
+              build/ppc/jsc_probe/JSCProbe.bin \
+              build/ppc/jsc_probe/JSCProbe.dsk \
+              ~/.local/opt/icu-ppc/share/icu/icudt74b.dat \
+              --prerelease \
+              --title "Chromilla Stage 2 — JSCProbe CLoop + ICU4C 74.2 BE (Mac OS 9 PPC)" \
               --notes "$NOTES"
           fi
 
