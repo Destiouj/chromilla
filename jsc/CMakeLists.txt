@@ -450,12 +450,24 @@ if(TARGET WTF AND EXISTS "${WEBKIT_ROOT}/Source/JavaScriptCore/CMakeLists.txt")
     endif()
 
     set(JSC_ALL_SOURCES
-        ${_gusb_out}
         "${JSC_SRC}/llint/LowLevelInterpreter.cpp"
         "${JSC_SRC}/runtime/CachedTypes.cpp"
         "${JSC_DERIVED}/JSCBytecodeCacheVersion.cpp"
         "${JSC_DERIVED}/JSCBuiltins.cpp"
     )
+    foreach(_entry IN LISTS _gusb_out)
+        string(STRIP "${_entry}" _entry)
+        if(_entry STREQUAL "")
+            continue()
+        endif()
+        if(EXISTS "${_entry}")
+            list(APPEND JSC_ALL_SOURCES "${_entry}")
+        elseif(EXISTS "${JSC_SRC}/${_entry}")
+            list(APPEND JSC_ALL_SOURCES "${JSC_SRC}/${_entry}")
+        else()
+            list(APPEND JSC_ALL_SOURCES "${JSC_DERIVED}/${_entry}")
+        endif()
+    endforeach()
 
     add_library(JavaScriptCore STATIC ${JSC_ALL_SOURCES})
     add_dependencies(JavaScriptCore JSC_DerivedHeaders)
