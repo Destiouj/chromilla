@@ -10,6 +10,16 @@
 
 #if defined(__has_include_next) && __has_include_next(<pthread.h>)
 #include_next <pthread.h>
+/* newlib without _POSIX_THREADS omits pthread_rwlock_t / pthread_rwlockattr_t */
+#if !defined(_POSIX_THREADS)
+typedef struct {
+    int readers;
+    int writer;
+} pthread_rwlock_t;
+typedef struct {
+    int dummy;
+} pthread_rwlockattr_t;
+#endif
 #else
 typedef uint32_t pthread_t;
 typedef uint32_t pthread_key_t;
@@ -80,7 +90,7 @@ typedef struct {
 #define PTHREAD_RWLOCK_INITIALIZER {0}
 #endif
 #ifndef PTHREAD_ONCE_INIT
-#define PTHREAD_ONCE_INIT          {0}
+#define PTHREAD_ONCE_INIT          {1, 0}
 #endif
 
 #ifdef __cplusplus
