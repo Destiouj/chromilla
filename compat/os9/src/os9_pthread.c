@@ -52,6 +52,7 @@ static void (*g_tls_dtor[OS9_MAX_TLS_KEYS])(void *);
 static int g_main_initialized = 0;
 
 static void (*g_crash_handler)(const char *) = NULL;
+static void (*g_trace_handler)(const char *) = NULL;
 
 void os9_wtf_set_crash_handler(void (*handler)(const char *msg))
 {
@@ -62,6 +63,18 @@ void os9_wtf_report_crash(const char *msg)
 {
     if (g_crash_handler) {
         g_crash_handler(msg ? msg : "WTFCrash");
+    }
+}
+
+void os9_wtf_set_trace_handler(void (*handler)(const char *msg))
+{
+    g_trace_handler = handler;
+}
+
+void os9_wtf_trace(const char *msg)
+{
+    if (g_trace_handler && msg) {
+        g_trace_handler(msg);
     }
 }
 

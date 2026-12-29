@@ -151,6 +151,48 @@
  ALWAYS_INLINE JSValue JSValue::get(JSGlobalObject* globalObject, uint64_t propertyName) const
  {
      if (LIKELY(propertyName <= std::numeric_limits<unsigned>::max()))
+--- a/Source/JavaScriptCore/runtime/JSGlobalObject.cpp
++++ b/Source/JavaScriptCore/runtime/JSGlobalObject.cpp
+@@ -786,8 +786,14 @@
+     addStaticGlobals(staticGlobals, std::size(staticGlobals));
+ }
+ 
++#if OS(MACOS9)
++extern "C" void os9_wtf_trace(const char*);
++#endif
+ void JSGlobalObject::init(VM& vm)
+ {
++#if OS(MACOS9)
++    os9_wtf_trace("GlobalObj: init start");
++#endif
+     ASSERT(vm.traps().isDeferringTermination());
+     ASSERT(vm.currentThreadIsHoldingAPILock());
+     auto catchScope = DECLARE_CATCH_SCOPE(vm);
+@@ -807,7 +813,10 @@
+     m_globalLexicalEnvironment.set(vm, this, JSGlobalLexicalEnvironment::create(vm, JSGlobalLexicalEnvironment::createStructure(vm, this), this));
+ 
+     // Need to create the callee structure (above) before creating the callee.
++#if OS(MACOS9)
++    os9_wtf_trace("GlobalObj: after globalLexEnv");
++#endif
+     JSCallee* globalCallee = JSCallee::create(vm, this, globalScope());
+     m_globalCallee.set(vm, this, globalCallee);
+ 
+     m_partiallyInitializedFrameCallee.set(vm, this, JSCallee::create(vm, this, globalScope()));
+@@ -3199,7 +3208,13 @@
+     Base::finishCreation(vm);
+     structure()->setGlobalObject(vm, this);
+     m_runtimeFlags = m_globalObjectMethodTable->javaScriptRuntimeFlags(this);
++#if OS(MACOS9)
++    os9_wtf_trace("GlobalObj: calling init(vm)");
++#endif
+     init(vm);
++#if OS(MACOS9)
++    os9_wtf_trace("GlobalObj: init(vm) returned");
++#endif
+     setGlobalThis(vm, JSGlobalProxy::create(vm, JSGlobalProxy::createStructure(vm, this, getPrototypeDirect()), this));
+     ASSERT(type() == GlobalObjectType);
+ }
 --- a/Source/JavaScriptCore/runtime/JSObject.cpp
 +++ b/Source/JavaScriptCore/runtime/JSObject.cpp
 @@ -1683,7 +1683,7 @@
@@ -353,6 +395,69 @@
 +#endif
  #include <wtf/DataLog.h>
  #include <wtf/TZoneMallocInlines.h>
+ 
+--- a/Source/JavaScriptCore/runtime/VM.cpp
++++ b/Source/JavaScriptCore/runtime/VM.cpp
+@@ -209,6 +209,9 @@
+ }
+ 
+ static bool vmCreationShouldCrash = false;
++#if OS(MACOS9)
++extern "C" void os9_wtf_trace(const char*);
++#endif
+ 
+ VM::VM(VMType vmType, HeapType heapType, WTF::RunLoop* runLoop, bool* success)
+     : topCallFrame(CallFrame::noCaller())
+@@ -233,6 +236,9 @@
+     , m_builtinExecutables(makeUnique<BuiltinExecutables>(*this))
+     , m_syncWaiter(adoptRef(*new Waiter(this)))
+ {
++#if OS(MACOS9)
++    os9_wtf_trace("VM: body start");
++#endif
+     if (UNLIKELY(vmCreationShouldCrash || g_jscConfig.vmCreationDisallowed))
+         CRASH_WITH_EXTRA_SECURITY_IMPLICATION_AND_INFO(VMCreationDisallowed, "VM creation disallowed"_s, 0x4242424220202020, 0xbadbeef0badbeef, 0x1234123412341234, 0x1337133713371337);
+ 
+@@ -270,17 +276,29 @@
+     updateSoftReservedZoneSize(Options::softReservedZoneSize());
+     setLastStackTop(Thread::current());
+     stringSplitIndice.reserveInitialCapacity(256);
++#if OS(MACOS9)
++    os9_wtf_trace("VM: after stack+split");
++#endif
+ 
+     JSRunLoopTimer::Manager::shared().registerVM(*this);
++#if OS(MACOS9)
++    os9_wtf_trace("VM: after registerVM");
++#endif
+ 
+     // Need to be careful to keep everything consistent here
+     JSLockHolder lock(this);
+     AtomStringTable* existingEntryAtomStringTable = Thread::current().setCurrentAtomStringTable(m_atomStringTable);
+     structureStructure.setWithoutWriteBarrier(Structure::createStructure(*this));
++#if OS(MACOS9)
++    os9_wtf_trace("VM: after structureStructure");
++#endif
+     structureRareDataStructure.setWithoutWriteBarrier(StructureRareData::createStructure(*this, nullptr, jsNull()));
+     stringStructure.setWithoutWriteBarrier(JSString::createStructure(*this, nullptr, jsNull()));
+ 
+     smallStrings.initializeCommonStrings(*this);
++#if OS(MACOS9)
++    os9_wtf_trace("VM: after smallStrings");
++#endif
+     numericStrings.initializeSmallIntCache(*this);
+ 
+     propertyNames = new CommonIdentifiers(*this);
+@@ -355,6 +373,9 @@
+     heap.notifyIsSafeToCollect();
+     
+     LLInt::Data::performAssertions(*this);
++#if OS(MACOS9)
++    os9_wtf_trace("VM: after performAssertions");
++#endif
+     
+     if (UNLIKELY(Options::useProfiler())) {
+         m_perBytecodeProfiler = makeUnique<Profiler::Database>(*this);
  
 --- a/Source/JavaScriptCore/tools/VMInspector.cpp
 +++ b/Source/JavaScriptCore/tools/VMInspector.cpp

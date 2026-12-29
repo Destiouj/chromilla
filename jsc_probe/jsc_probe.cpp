@@ -30,6 +30,8 @@
 
 #include <Multiverse.h>
 
+extern "C" void os9_wtf_set_trace_handler(void (*handler)(const char *msg));
+
 namespace {
 
 constexpr uint16_t kHttpPort = 8080;
@@ -53,8 +55,11 @@ void ui_redraw(ProbeUI &ui)
     EraseRect(&bounds);
     TextFont(4);
     TextSize(9);
+    constexpr size_t kMaxVisible = 31;
+    size_t start = ui.lines.size() > kMaxVisible ? (ui.lines.size() - kMaxVisible) : 0;
     short y = 14;
-    for (const auto &line : ui.lines) {
+    for (size_t i = start; i < ui.lines.size(); ++i) {
+        const auto &line = ui.lines[i];
         MoveTo(8, y);
         DrawText(const_cast<char *>(line.data()), 0, static_cast<short>(line.size()));
         y += 12;
@@ -144,6 +149,13 @@ void ui_serve_loop(ProbeUI &ui)
                 EndUpdate(w);
             }
         }
+    }
+}
+
+void on_wtf_trace(const char *msg)
+{
+    if (g_probe_ui && msg) {
+        ui_step(*g_probe_ui, msg);
     }
 }
 
@@ -266,6 +278,7 @@ int main()
     ProbeUI ui;
     g_probe_ui = &ui;
     os9_wtf_set_crash_handler(on_wtf_crash);
+    os9_wtf_set_trace_handler(on_wtf_trace);
     ui.log = std::fopen("JSCProbe.log", "w");
     ui.http = os9_http_log_start(kHttpPort);
 
@@ -324,9 +337,22 @@ int main()
     WTF::initializeMainThread();
     ui_step(ui, "step 2c: JSC::initialize()");
     JSC::initialize();
-    ui_step(ui, "step 2d: JSGlobalContextCreate()");
-    JSGlobalContextRef ctx = JSGlobalContextCreate(nullptr);
+    ui_step(ui, "step 2d-0: test os9_aligned_alloc(16384, 16384)");
+    {
+        void *p = os9_aligned_alloc(16384u, 16384u);
+        std::snprintf(buf, sizeof(buf), "aligned16k=%p mod16k=%lu",
+                      p, static_cast<unsigned long>(reinterpret_cast<uintptr_t>(p) & 16383u));
+        bool ok = (p != nullptr) && ((reinterpret_cast<uintptr_t>(p) & 16383u) == 0u);
+        if (p) os9_aligned_free(p);
+        ui_check(ui, "os9-aligned-16k", ok, buf);
+    }
+    ui_step(ui, "step 2d-1: JSContextGroupCreate()");
+    JSContextGroupRef grp = JSContextGroupCreate();
+    ui_check(ui, "jsc-vm-group-create", grp != nullptr);
+    ui_step(ui, "step 2d-2: JSGlobalContextCreateInGroup()");
+    JSGlobalContextRef ctx = grp ? JSGlobalContextCreateInGroup(grp, nullptr) : nullptr;
     ui_check(ui, "jsc-vm-context-create", ctx != nullptr);
+    os9_wtf_set_trace_handler(nullptr);
     ui_redraw(ui);
     ui_commit_log(ui);
 
