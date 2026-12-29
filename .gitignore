@@ -1,4 +1,5 @@
 build/
+dist/
 toolchain/Retro68/
 toolchain/build/
 third_party/webkit/

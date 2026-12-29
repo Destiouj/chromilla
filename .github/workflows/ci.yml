@@ -77,3 +77,44 @@ jobs:
             build/ppc/probe/ChromillaProbe.bin
             build/ppc/probe/ChromillaProbe.dsk
             build/ppc/probe/ChromillaProbe.APPL
+
+  icu-ppc:
+    name: Stage 1A — Cross-compile ICU4C 74.2 (PPC32 BE)
+    needs: toolchain
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    concurrency:
+      group: icu-ppc-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check ICU PPC cache
+        id: icu_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.local/opt/icu-ppc
+          key: icu-ppc-74.2-${{ runner.os }}-${{ hashFiles('tools/build-icu-ppc.sh') }}
+          lookup-only: true
+      - name: Restore Retro68 cache
+        if: steps.icu_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.local/opt/retro68
+          key: retro68-${{ runner.os }}-${{ hashFiles('toolchain/build.sh') }}
+          fail-on-cache-miss: true
+      - name: Install build dependencies
+        if: steps.icu_cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q build-essential curl python3
+      - name: Build ICU4C 74.2 for Mac OS 9 PPC32 BE
+        if: steps.icu_cache.outputs.cache-hit != 'true'
+        run: |
+          chmod +x tools/*.sh toolchain/*.sh
+          tools/build-icu-ppc.sh
+      - name: Save ICU PPC cache
+        if: steps.icu_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.local/opt/icu-ppc
+          key: icu-ppc-74.2-${{ runner.os }}-${{ hashFiles('tools/build-icu-ppc.sh') }}
