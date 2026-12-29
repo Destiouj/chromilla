@@ -1,0 +1,377 @@
+--- a/Source/WTF/wtf/CheckedArithmetic.h
++++ b/Source/WTF/wtf/CheckedArithmetic.h
+@@ -71,6 +71,11 @@
+  */
+ 
+ namespace WTF {
++#if OS(MACOS9)
++static constexpr bool OS_MACOS9_NEWLIB = true;
++#else
++static constexpr bool OS_MACOS9_NEWLIB = false;
++#endif
+ 
+ enum class CheckedState {
+     DidOverflow,
+@@ -595,7 +600,10 @@
+ 
+ template <typename U, typename V, typename R> static inline bool safeAdd(U lhs, V rhs, R& result)
+ {
+-    return ArithmeticOperations<U, V, R>::add(lhs, rhs, result);
++    if constexpr (OS_MACOS9_NEWLIB && std::is_same_v<U, unsigned long> && std::is_same_v<V, int> && std::is_same_v<R, unsigned long>)
++        return ArithmeticOperations<unsigned, int, unsigned>::add(static_cast<unsigned>(lhs), rhs, reinterpret_cast<unsigned&>(result));
++    else
++        return ArithmeticOperations<U, V, R>::add(lhs, rhs, result);
+ }
+ 
+ template <class OverflowHandler, typename U, typename V, typename R, typename = std::enable_if_t<!std::is_scalar<OverflowHandler>::value>>
+@@ -623,7 +631,10 @@
+ 
+ template <typename U, typename V, typename R> static inline bool safeMultiply(U lhs, V rhs, R& result)
+ {
+-    return ArithmeticOperations<U, V, R>::multiply(lhs, rhs, result);
++    if constexpr (OS_MACOS9_NEWLIB && std::is_same_v<U, unsigned long> && std::is_same_v<V, int> && std::is_same_v<R, unsigned long>)
++        return ArithmeticOperations<unsigned, int, unsigned>::multiply(static_cast<unsigned>(lhs), rhs, reinterpret_cast<unsigned&>(result));
++    else
++        return ArithmeticOperations<U, V, R>::multiply(lhs, rhs, result);
+ }
+ 
+ template <typename U, typename V, typename R> static inline bool safeDivide(U lhs, V rhs, R& result)
+--- a/Source/WTF/wtf/CurrentTime.cpp
++++ b/Source/WTF/wtf/CurrentTime.cpp
+@@ -32,6 +32,9 @@
+  */
+ 
+ #include "config.h"
++#if OS(MACOS9)
++#include <os9_compat.h>
++#endif
+ #include <wtf/ApproximateTime.h>
+ #include <wtf/MonotonicTime.h>
+ 
+--- a/Source/WTF/wtf/PageBlock.cpp
++++ b/Source/WTF/wtf/PageBlock.cpp
+@@ -46,6 +46,13 @@
+     return sysconf(_SC_PAGESIZE);
+ }
+ 
++#elif OS(MACOS9)
++
++inline size_t systemPageSize()
++{
++    return 4096;
++}
++
+ #elif OS(WINDOWS)
+ 
+ inline size_t systemPageSize()
+--- a/Source/WTF/wtf/PlatformOS.h
++++ b/Source/WTF/wtf/PlatformOS.h
+@@ -116,6 +116,11 @@
+ #define WTF_OS_QNX 1
+ #endif
+ 
++/* OS(MACOS9) - Classic Mac OS 9 (PPC32 Big-Endian PEF) */
++#if defined(macintosh) || defined(Macintosh) || defined(__MACOS9__)
++#define WTF_OS_MACOS9 1
++#endif
++
+ /* OS(WINDOWS) - Any version of Windows */
+ #if defined(WIN32) || defined(_WIN32)
+ #define WTF_OS_WINDOWS 1
+--- a/Source/WTF/wtf/PlatformRegisters.h
++++ b/Source/WTF/wtf/PlatformRegisters.h
+@@ -38,6 +38,8 @@
+ typedef ucontext_t mcontext_t;
+ #elif OS(QNX)
+ #include <ucontext.h>
++#elif OS(MACOS9)
++/* No sys/ucontext.h on Classic Mac OS 9 */
+ #else
+ #include <sys/ucontext.h>
+ #endif
+--- a/Source/WTF/wtf/PrintStream.cpp
++++ b/Source/WTF/wtf/PrintStream.cpp
+@@ -24,6 +24,10 @@
+  */
+ 
+ #include "config.h"
++#include <cinttypes>
++#ifndef PRIx64
++#define PRIx64 "llx"
++#endif
+ #include <wtf/PrintStream.h>
+ 
+ #include <wtf/text/AtomString.h>
+--- a/Source/WTF/wtf/RAMSize.cpp
++++ b/Source/WTF/wtf/RAMSize.cpp
+@@ -24,6 +24,9 @@
+  */
+ 
+ #include "config.h"
++#if OS(MACOS9)
++#include <os9_compat.h>
++#endif
+ #include <wtf/RAMSize.h>
+ 
+ #include <mutex>
+@@ -64,6 +67,9 @@
+     struct sysinfo si;
+     sysinfo(&si);
+     return si.totalram * si.mem_unit;
++#elif OS(MACOS9)
++    size_t freeTemp = os9_free_temp_mem();
++    return freeTemp ? freeTemp : (64 * MB);
+ #elif OS(UNIX)
+     long pages = sysconf(_SC_PHYS_PAGES);
+     long pageSize = sysconf(_SC_PAGE_SIZE);
+--- a/Source/WTF/wtf/RandomDevice.cpp
++++ b/Source/WTF/wtf/RandomDevice.cpp
+@@ -25,6 +25,9 @@
+  */
+ 
+ #include "config.h"
++#if OS(MACOS9)
++#include <os9_compat.h>
++#endif
+ #include <wtf/RandomDevice.h>
+ 
+ #include <stdlib.h>
+@@ -63,7 +66,7 @@
+ }
+ #endif
+ 
+-#if !OS(DARWIN) && !OS(FUCHSIA) && !OS(WINDOWS)
++#if !OS(DARWIN) && !OS(FUCHSIA) && !OS(WINDOWS) && !OS(MACOS9)
+ RandomDevice::RandomDevice()
+ {
+     int ret = 0;
+@@ -76,7 +79,7 @@
+ }
+ #endif
+ 
+-#if !OS(DARWIN) && !OS(FUCHSIA) && !OS(WINDOWS)
++#if !OS(DARWIN) && !OS(FUCHSIA) && !OS(WINDOWS) && !OS(MACOS9)
+ RandomDevice::~RandomDevice()
+ {
+     close(m_fd);
+@@ -89,6 +92,13 @@
+ {
+ #if OS(DARWIN)
+     RELEASE_ASSERT(!CCRandomGenerateBytes(buffer, length));
++#elif OS(MACOS9)
++    size_t off = 0;
++    while (off < length) {
++        size_t chunk = (length - off) > 256 ? 256 : (length - off);
++        getentropy(buffer + off, chunk);
++        off += chunk;
++    }
+ #elif OS(FUCHSIA)
+     zx_cprng_draw(buffer, length);
+ #elif OS(UNIX)
+--- a/Source/WTF/wtf/RandomDevice.h
++++ b/Source/WTF/wtf/RandomDevice.h
+@@ -35,7 +35,7 @@
+     WTF_MAKE_NONCOPYABLE(RandomDevice);
+     WTF_MAKE_FAST_ALLOCATED;
+ public:
+-#if OS(DARWIN) || OS(FUCHSIA) || OS(WINDOWS)
++#if OS(DARWIN) || OS(FUCHSIA) || OS(WINDOWS) || OS(MACOS9)
+     RandomDevice() = default;
+ #else
+     RandomDevice();
+@@ -48,7 +48,7 @@
+     void cryptographicallyRandomValues(unsigned char* buffer, size_t length);
+ 
+ private:
+-#if OS(DARWIN) || OS(FUCHSIA) || OS(WINDOWS)
++#if OS(DARWIN) || OS(FUCHSIA) || OS(WINDOWS) || OS(MACOS9)
+ #elif OS(UNIX)
+     int m_fd { -1 };
+ #else
+--- a/Source/WTF/wtf/SaturatedArithmetic.h
++++ b/Source/WTF/wtf/SaturatedArithmetic.h
+@@ -45,7 +45,7 @@
+ 
+ inline bool signedAddInt32Overflows(int32_t a, int32_t b, int32_t& result)
+ {
+-#if COMPILER_HAS_CLANG_BUILTIN(__builtin_sadd_overflow) && !(defined __clang_major__ && __clang_major__ < 7)
++#if !OS(MACOS9) && COMPILER_HAS_CLANG_BUILTIN(__builtin_sadd_overflow) && !(defined __clang_major__ && __clang_major__ < 7)
+     return __builtin_sadd_overflow(a, b, &result);
+ #else
+     uint32_t ua = a;
+@@ -77,7 +77,7 @@
+ 
+ inline bool signedSubtractInt32Overflows(int32_t a, int32_t b, int32_t& result)
+ {
+-#if COMPILER_HAS_CLANG_BUILTIN(__builtin_ssub_overflow) && !(defined __clang_major__ && __clang_major__ < 7)
++#if !OS(MACOS9) && COMPILER_HAS_CLANG_BUILTIN(__builtin_ssub_overflow) && !(defined __clang_major__ && __clang_major__ < 7)
+     return __builtin_ssub_overflow(a, b, &result);
+ #else
+     uint32_t ua = a;
+@@ -114,6 +114,8 @@
+     return sum < a ? std::numeric_limits<UnsignedIntegralType>::max() : sum;
+ }
+ 
++template<typename IntegralType> constexpr IntegralType saturatedSum(IntegralType value) { return value; }
++
+ template<typename IntegralType, typename... ArgumentTypes> constexpr uint32_t saturatedSum(IntegralType value, ArgumentTypes... arguments)
+ {
+     return saturatedSum<IntegralType>(value, saturatedSum<IntegralType>(arguments...));
+--- a/Source/WTF/wtf/StackBounds.cpp
++++ b/Source/WTF/wtf/StackBounds.cpp
+@@ -19,6 +19,9 @@
+  */
+ 
+ #include "config.h"
++#if OS(MACOS9)
++#include <os9_compat.h>
++#endif
+ #include <wtf/StackBounds.h>
+ 
+ #if OS(DARWIN)
+@@ -203,6 +206,21 @@
+     return StackBounds { origin, bound };
+ }
+ 
++#elif OS(MACOS9)
++
++StackBounds StackBounds::currentThreadStackBoundsInternal()
++{
++    void* origin = nullptr;
++    void* bound = nullptr;
++    os9_thread_stack_bounds(&origin, &bound);
++    return StackBounds { origin, bound };
++}
++
++StackBounds StackBounds::newThreadStackBounds(PlatformThreadHandle)
++{
++    return currentThreadStackBoundsInternal();
++}
++
+ #else
+ #error Need a way to get the stack bounds on this platform
+ #endif
+--- a/Source/WTF/wtf/WTFConfig.cpp
++++ b/Source/WTF/wtf/WTFConfig.cpp
+@@ -52,7 +52,11 @@
+ 
+ namespace WebConfig {
+ 
++#if OS(MACOS9)
++alignas(4096) Slot g_config[WTF::ConfigSizeToProtect / sizeof(Slot)];
++#else
+ alignas(WTF::ConfigAlignment) Slot g_config[WTF::ConfigSizeToProtect / sizeof(Slot)];
++#endif
+ 
+ } // namespace WebConfig
+ 
+--- a/Source/WTF/wtf/WTFProcess.cpp
++++ b/Source/WTF/wtf/WTFProcess.cpp
+@@ -69,8 +69,12 @@
+     // See comment in exitProcess.
+     exitProcess(status);
+ #else
++#if OS(MACOS9)
++    _Exit(status);
++#else
+     _exit(status);
+ #endif
++#endif
+ }
+ 
+ }
+--- a/Source/WTF/wtf/WeakRandomNumber.h
++++ b/Source/WTF/wtf/WeakRandomNumber.h
+@@ -31,6 +31,7 @@
+ 
+ // Returns a cheap pseudo-random number in the range [0, UINT_MAX].
+ template<> WTF_EXPORT_PRIVATE unsigned weakRandomNumber<unsigned>();
++template<> inline unsigned long weakRandomNumber<unsigned long>() { return weakRandomNumber<unsigned>(); }
+ 
+ }
+ 
+--- a/Source/WTF/wtf/posix/CPUTimePOSIX.cpp
++++ b/Source/WTF/wtf/posix/CPUTimePOSIX.cpp
+@@ -24,6 +24,9 @@
+  */
+ 
+ #include "config.h"
++#if OS(MACOS9)
++#include <os9_compat.h>
++#endif
+ #include <wtf/CPUTime.h>
+ 
+ #include <sys/resource.h>
+--- a/Source/WTF/wtf/posix/FileSystemPOSIX.cpp
++++ b/Source/WTF/wtf/posix/FileSystemPOSIX.cpp
+@@ -27,6 +27,11 @@
+  */
+ 
+ #include "config.h"
++#if OS(MACOS9)
++#ifndef PATH_MAX
++#define PATH_MAX 1024
++#endif
++#endif
+ #include <wtf/FileSystem.h>
+ 
+ #include <dirent.h>
+--- a/Source/WTF/wtf/posix/ThreadingPOSIX.cpp
++++ b/Source/WTF/wtf/posix/ThreadingPOSIX.cpp
+@@ -30,6 +30,9 @@
+  */
+ 
+ #include "config.h"
++#if OS(MACOS9)
++#include <os9_compat.h>
++#endif
+ #include <wtf/Threading.h>
+ 
+ #if USE(PTHREADS)
+@@ -87,7 +90,7 @@
+ {
+ }
+ 
+-#if !OS(DARWIN)
++#if !OS(DARWIN) && !OS(MACOS9)
+ class Semaphore final {
+     WTF_MAKE_NONCOPYABLE(Semaphore);
+     WTF_MAKE_FAST_ALLOCATED;
+@@ -192,7 +195,7 @@
+     }
+     g_wtfConfig.isThreadSuspendResumeSignalConfigured = true;
+ 
+-#if !OS(DARWIN)
++#if !OS(DARWIN) && !OS(MACOS9)
+     globalSemaphoreForSuspendResume.construct(0);
+ 
+     // Signal handlers are process global configuration.
+@@ -460,6 +463,9 @@
+     if (result != KERN_SUCCESS)
+         return makeUnexpected(result);
+     return { };
++#elif OS(MACOS9)
++    ++m_suspendCount;
++    return { };
+ #else
+     if (!m_suspendCount) {
+         targetThread.store(this);
+@@ -486,6 +492,9 @@
+ {
+ #if OS(DARWIN)
+     thread_resume(m_platformThread);
++#elif OS(MACOS9)
++    if (m_suspendCount > 0)
++        --m_suspendCount;
+ #else
+     if (m_suspendCount == 1) {
+         // When allowing sigThreadSuspendResume interrupt in the signal handler by sigsuspend and SigThreadSuspendResume is actually issued,
+@@ -701,6 +710,8 @@
+ #if OS(DARWIN)
+     constexpr mach_msg_timeout_t timeoutInMS = 1;
+     thread_switch(MACH_PORT_NULL, SWITCH_OPTION_DEPRESS, timeoutInMS);
++#elif OS(MACOS9)
++    os9_thread_yield();
+ #else
+     sched_yield();
+ #endif

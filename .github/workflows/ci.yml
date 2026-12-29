@@ -93,7 +93,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.local/opt/icu-ppc
-          key: icu-ppc-74.2-${{ runner.os }}-${{ hashFiles('tools/build-icu-ppc.sh') }}
+          key: icu-ppc-74.2-${{ runner.os }}-${{ hashFiles('tools/build-icu-ppc.sh', 'patches/icu/**') }}
           lookup-only: true
       - name: Restore Retro68 cache
         if: steps.icu_cache.outputs.cache-hit != 'true'
@@ -106,7 +106,7 @@ jobs:
         if: steps.icu_cache.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q build-essential curl python3
+          sudo apt-get install -y -q build-essential curl python3 patch
       - name: Build ICU4C 74.2 for Mac OS 9 PPC32 BE
         if: steps.icu_cache.outputs.cache-hit != 'true'
         run: |
@@ -117,12 +117,90 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ~/.local/opt/icu-ppc
-          key: icu-ppc-74.2-${{ runner.os }}-${{ hashFiles('tools/build-icu-ppc.sh') }}
+          key: icu-ppc-74.2-${{ runner.os }}-${{ hashFiles('tools/build-icu-ppc.sh', 'patches/icu/**') }}
       - name: Upload ICU PPC artifacts
         uses: actions/upload-artifact@v4
         with:
           name: chromilla-icu-ppc-74.2
           path: ~/.local/opt/icu-ppc
+
+  stage1b-wtf:
+    name: Stage 1B — WebKit 2.44.4 WTF (libWTF.a + WTFProbe PEF)
+    needs: [toolchain, icu-ppc]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      CCACHE_DIR: ~/.ccache
+      CCACHE_MAXSIZE: 4G
+      CCACHE_COMPRESSION: "true"
+      CCACHE_COMPILERCHECK: "%compiler% --version"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore Retro68 cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.local/opt/retro68
+          key: retro68-${{ runner.os }}-${{ hashFiles('toolchain/build.sh') }}
+          fail-on-cache-miss: true
+      - name: Restore ICU PPC cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.local/opt/icu-ppc
+          key: icu-ppc-74.2-${{ runner.os }}-${{ hashFiles('tools/build-icu-ppc.sh', 'patches/icu/**') }}
+          fail-on-cache-miss: true
+      - name: Restore WTF ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: wtf-ccache-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            wtf-ccache-${{ runner.os }}-
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q $RETRO68_DEPS ccache curl xz-utils patch
+      - name: Fetch & patch WebKitGTK 2.44.4
+        run: |
+          chmod +x tools/*.sh toolchain/*.sh build.sh
+          tools/fetch-webkit.sh
+          tools/apply-webkit-patches.sh
+      - name: Build libWTF.a & WTFProbe (Mac OS 9 PPC32 PEF)
+        run: |
+          ./build.sh ppc
+          ls -lh build/ppc/wtf/libWTF.a build/ppc/wtf_probe/
+      - name: Upload Stage 1B WTFProbe + icudt74b.dat artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: chromilla-stage1b-wtfprobe-ppc
+          path: |
+            build/ppc/wtf_probe/WTFProbe.bin
+            build/ppc/wtf_probe/WTFProbe.dsk
+            build/ppc/wtf_probe/WTFProbe.APPL
+            ~/.local/opt/icu-ppc/share/icu/icudt74b.dat
+      - name: Publish pre-release v0.2.0-stage1
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v0.2.0-stage1"
+          NOTES="Stage 1A/1B: ICU4C 74.2 PPC32 BE + WebKitGTK 2.44.4 Source/WTF (libWTF.a) + WTFProbe Mac OS 9 PEF app from commit ${{ github.sha }}."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              build/ppc/wtf_probe/WTFProbe.bin \
+              build/ppc/wtf_probe/WTFProbe.dsk \
+              ~/.local/opt/icu-ppc/share/icu/icudt74b.dat \
+              --clobber
+          else
+            gh release create "$TAG" \
+              build/ppc/wtf_probe/WTFProbe.bin \
+              build/ppc/wtf_probe/WTFProbe.dsk \
+              ~/.local/opt/icu-ppc/share/icu/icudt74b.dat \
+              --prerelease \
+              --title "Chromilla Stage 1B — WTFProbe + ICU4C 74.2 BE (Mac OS 9 PPC)" \
+              --notes "$NOTES"
+          fi
 
   export-retro68:
     name: Export cached Retro68 toolchain (dispatch only)

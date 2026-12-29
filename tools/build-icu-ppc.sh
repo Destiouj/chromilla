@@ -35,6 +35,17 @@ if [ ! -d "$work/icu/source" ]; then
     tar -xzf "$tarball" -C "$work"
 fi
 
+# Apply Classic Mac OS 9 (32-bit newlib int32_t == long) patches idempotently
+if [ -d "$here/patches/icu" ]; then
+    for p in "$here/patches/icu/"*.patch; do
+        [ -f "$p" ] || continue
+        if ! patch -d "$work/icu" -p1 -R --dry-run -s < "$p" >/dev/null 2>&1; then
+            echo "icu-ppc: applying $(basename "$p")"
+            patch -d "$work/icu" -p1 < "$p"
+        fi
+    done
+fi
+
 # 1. Build minimal host ICU tools (icupkg, pkgdata, genrb, etc.)
 if [ ! -f "$work/host/bin/icupkg" ]; then
     mkdir -p "$work/host/data/out/tmp"
@@ -87,7 +98,7 @@ COMMON_FLAGS="-O2 -I$OS9_INC -DU_STATIC_IMPLEMENTATION -DU_ENABLE_DYLOAD=0 -DU_H
         RANLIB="$RETRO68/bin/powerpc-apple-macos-ranlib" \
         CFLAGS="$COMMON_FLAGS" \
         CXXFLAGS="$COMMON_FLAGS -std=gnu++17"
-    mkdir -p data/out/tmp data/out/build/icudt74b
+    mkdir -p lib bin data/out/tmp data/out/build/icudt74b
     # Build stubdata, common, and i18n (data is converted from host build via icupkg -tb below)
     make -j"$jobs" -C stubdata
     make -j"$jobs" -C common
@@ -95,7 +106,9 @@ COMMON_FLAGS="-O2 -I$OS9_INC -DU_STATIC_IMPLEMENTATION -DU_ENABLE_DYLOAD=0 -DU_H
     make -C stubdata install
     make -C common install
     make -C i18n install
-    make install-local || true
+    mkdir -p "$prefix/include/unicode"
+    cp -f "$work/icu/source/common/unicode/"*.h "$prefix/include/unicode/"
+    cp -f "$work/icu/source/i18n/unicode/"*.h "$prefix/include/unicode/"
 )
 
 # 3. Convert little-endian host icudt74l.dat -> big-endian icudt74b.dat for PPC32 Mac OS 9!
