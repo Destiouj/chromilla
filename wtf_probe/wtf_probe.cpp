@@ -21,7 +21,7 @@
 
 #include <unicode/ucnv.h>
 #include <unicode/udata.h>
-#include <unicode/unistr.h>
+#include <unicode/ustring.h>
 #include <unicode/utypes.h>
 
 #include <wtf/Condition.h>
@@ -217,20 +217,25 @@ int main()
     bool icu_data_ok = load_icu_data_into_tempmem(icu_detail);
     ui_check(ui, "icu74b-tempmem-load", icu_data_ok, icu_detail);
 
-    // 2. ICU UTF-8 <-> UTF-16BE conversion via icudt74b.dat
+    // 2. ICU UTF-8 <-> UTF-16BE conversion + Unicode case folding via icudt74b.dat
     bool icu_conv_ok = false;
     std::string conv_detail;
     {
         const char utf8_in[] = "Chromilla \xC3\xA9\xC3\xA0 WebKit";
-        U_ICU_NAMESPACE::UnicodeString us = U_ICU_NAMESPACE::UnicodeString::fromUTF8(utf8_in);
-        std::string utf8_out;
-        us.toUTF8String(utf8_out);
-        U_ICU_NAMESPACE::UnicodeString upper = us;
-        upper.toUpper();
-        std::string upper_utf8;
-        upper.toUTF8String(upper_utf8);
-        icu_conv_ok = (utf8_out == utf8_in) && (upper_utf8.find("CHROMILLA") == 0);
-        std::snprintf(buf, sizeof(buf), "len=%d upper=%s", static_cast<int>(us.length()), upper_utf8.c_str());
+        UChar u16[64] = {};
+        UChar u16_up[64] = {};
+        char utf8_out[96] = {};
+        char utf8_up[96] = {};
+        int32_t u16_len = 0, up_len = 0, out_len = 0, up_out_len = 0;
+        UErrorCode e1 = U_ZERO_ERROR, e2 = U_ZERO_ERROR, e3 = U_ZERO_ERROR, e4 = U_ZERO_ERROR;
+        u_strFromUTF8(u16, 64, &u16_len, utf8_in, -1, &e1);
+        u_strToUTF8(utf8_out, 96, &out_len, u16, u16_len, &e2);
+        up_len = u_strToUpper(u16_up, 64, u16, u16_len, "en_US", &e3);
+        u_strToUTF8(utf8_up, 96, &up_out_len, u16_up, up_len, &e4);
+        icu_conv_ok = U_SUCCESS(e1) && U_SUCCESS(e2) && U_SUCCESS(e3) && U_SUCCESS(e4) &&
+                      (std::strcmp(utf8_out, utf8_in) == 0) &&
+                      (std::strncmp(utf8_up, "CHROMILLA", 9) == 0);
+        std::snprintf(buf, sizeof(buf), "u16=%d up=%s", static_cast<int>(u16_len), utf8_up);
         conv_detail = buf;
     }
     ui_check(ui, "icu-utf8-utf16be-case", icu_conv_ok, conv_detail);
