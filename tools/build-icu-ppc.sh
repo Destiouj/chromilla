@@ -114,7 +114,7 @@ COMMON_FLAGS="-O2 -I$OS9_INC -DU_STATIC_IMPLEMENTATION -DU_ENABLE_DYLOAD=0 -DU_H
 # 3. Convert little-endian host icudt74l.dat -> big-endian icudt74b.dat for PPC32 Mac OS 9!
 mkdir -p "$prefix/share/icu"
 if [ -f "$work/host/data/out/icudt74l.dat" ]; then
-    LD_LIBRARY_PATH="$work/host/lib" "$work/host/bin/icupkg" -tb \
+    LD_LIBRARY_PATH="$work/host/lib:$work/host/stubdata" "$work/host/bin/icupkg" -tb \
         "$work/host/data/out/icudt74l.dat" \
         "$prefix/share/icu/icudt74b.dat"
 fi
