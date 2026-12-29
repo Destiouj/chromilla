@@ -223,19 +223,23 @@ jobs:
     permissions:
       contents: write
     env:
-      CCACHE_DIR: ~/.ccache
+      CCACHE_DIR: /home/runner/.ccache
       CCACHE_MAXSIZE: 6G
       CCACHE_COMPRESSION: "true"
       CCACHE_COMPRESSIONLEVEL: 6
       CCACHE_COMPILERCHECK: "%compiler% --version"
       CCACHE_NOHASHDIR: "true"
       CCACHE_SLOPPINESS: time_macros,include_file_mtime,include_file_ctime
+      RETRO68: /home/runner/.local/opt/retro68
+      ICU_PPC: /home/runner/.local/opt/icu-ppc
     steps:
       - uses: actions/checkout@v4
+      - name: Ensure /home/runner/.local/opt exists
+        run: mkdir -p /home/runner/.local/opt /home/runner/.ccache
       - name: Restore Retro68 cache
         uses: actions/cache/restore@v4
         with:
-          path: ~/.local/opt/retro68
+          path: /home/runner/.local/opt/retro68
           key: retro68-${{ runner.os }}-${{ hashFiles('toolchain/build.sh') }}
           fail-on-cache-miss: true
       - name: Ensure Retro68 toolchain path symlink (portable across /home/runner and /root)
@@ -247,13 +251,13 @@ jobs:
       - name: Restore ICU PPC cache
         uses: actions/cache/restore@v4
         with:
-          path: ~/.local/opt/icu-ppc
+          path: /home/runner/.local/opt/icu-ppc
           key: icu-ppc-74.2-${{ runner.os }}-${{ hashFiles('tools/build-icu-ppc.sh', 'patches/icu/**') }}
           fail-on-cache-miss: true
       - name: Restore JSC ccache
         uses: actions/cache/restore@v4
         with:
-          path: ~/.ccache
+          path: /home/runner/.ccache
           key: jsc-ccache-${{ runner.os }}-${{ github.sha }}-${{ github.run_id }}
           restore-keys: |
             jsc-ccache-${{ runner.os }}-${{ github.sha }}-
