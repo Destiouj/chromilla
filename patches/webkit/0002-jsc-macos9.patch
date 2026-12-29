@@ -458,6 +458,66 @@
      
      if (UNLIKELY(Options::useProfiler())) {
          m_perBytecodeProfiler = makeUnique<Profiler::Database>(*this);
+@@ -370,7 +391,13 @@
+     // won't use this.
+     m_typedArrayController = adoptRef(new SimpleTypedArrayController());
+ 
++#if OS(MACOS9)
++    os9_wtf_trace("VM: before bytecodeIntrinsicRegistry");
++#endif
+     m_bytecodeIntrinsicRegistry = makeUnique<BytecodeIntrinsicRegistry>(*this);
++#if OS(MACOS9)
++    os9_wtf_trace("VM: after bytecodeIntrinsicRegistry");
++#endif
+ 
+     if (Options::useTypeProfiler())
+         enableTypeProfiler();
+@@ -435,8 +462,14 @@
+     if (!g_jscConfig.disabledFreezingForTesting)
+         Config::permanentlyFreeze();
+ 
++#if OS(MACOS9)
++    os9_wtf_trace("VM: after permanentlyFreeze");
++#endif
+     // We must set this at the end only after the VM is fully initialized.
+     WTF::storeStoreFence();
+     m_isInService = true;
++#if OS(MACOS9)
++    os9_wtf_trace("VM: ctor exiting (~JSLockHolder)");
++#endif
+ }
+ 
+--- a/Source/JavaScriptCore/runtime/JSLock.cpp
++++ b/Source/JavaScriptCore/runtime/JSLock.cpp
+@@ -196,8 +196,14 @@
+     }
+ }
+ 
++#if OS(MACOS9)
++extern "C" void os9_wtf_trace(const char*);
++#endif
+ void JSLock::willReleaseLock()
+ {
++#if OS(MACOS9)
++    os9_wtf_trace("JSLock: willReleaseLock start");
++#endif
+     {
+         RefPtr protectedVM { m_vm };
+         if (protectedVM) {
+@@ -218,8 +224,14 @@
+             protectedVM->heap.releaseDelayedReleasedObjects();
+             protectedVM->setStackPointerAtVMEntry(nullptr);
+ 
++#if OS(MACOS9)
++            os9_wtf_trace("JSLock: before releaseAccess");
++#endif
+             if (m_shouldReleaseHeapAccess)
+                 protectedVM->heap.releaseAccess();
++#if OS(MACOS9)
++            os9_wtf_trace("JSLock: after releaseAccess");
++#endif
+         }
+     }
  
 --- a/Source/JavaScriptCore/tools/VMInspector.cpp
 +++ b/Source/JavaScriptCore/tools/VMInspector.cpp

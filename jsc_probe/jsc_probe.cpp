@@ -73,7 +73,7 @@ void ui_redraw(ProbeUI &ui)
 void ui_line(ProbeUI &ui, const std::string &line)
 {
     if (ui.log) {
-        std::fprintf(ui.log, "%s\n", line.c_str());
+        std::fprintf(ui.log, "%s\r", line.c_str());
         std::fflush(ui.log);
     }
     if (ui.http) {
