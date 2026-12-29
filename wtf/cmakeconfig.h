@@ -43,6 +43,7 @@
 #define HAVE_ALIGNED_ALLOC 0
 
 /* Headers & libc features present in Retro68 newlib / compat/os9 */
+#define HAVE_STD_REMOVE_CVREF 1
 #define HAVE_STDINT_H 1
 #define HAVE_INTTYPES_H 1
 #define HAVE_STRINGS_H 1

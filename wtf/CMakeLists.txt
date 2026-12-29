@@ -199,6 +199,7 @@ if(EXISTS "${WEBKIT_ROOT}/Source/WTF/wtf/PlatformOS.h")
             USE_PTHREADS=1
             USE_GENERIC_EVENT_LOOP=1
             U_STATIC_IMPLEMENTATION=1
+            __STDC_FORMAT_MACROS=1
             NDEBUG=1
     )
     target_compile_options(WTF

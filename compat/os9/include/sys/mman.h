@@ -21,6 +21,11 @@ extern "C" {
 #define MAP_FIXED     0x10
 #define MAP_ANON      0x20
 #define MAP_ANONYMOUS MAP_ANON
+#define MAP_FILE      0x00
+
+#define MS_ASYNC      0x01
+#define MS_INVALIDATE 0x02
+#define MS_SYNC       0x04
 
 #define MAP_FAILED ((void *)-1)
 
@@ -35,6 +40,11 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset)
 int munmap(void *addr, size_t length);
 int mprotect(void *addr, size_t length, int prot);
 int madvise(void *addr, size_t length, int advice);
+static inline int msync(void *addr, size_t length, int flags)
+{
+    (void)addr; (void)length; (void)flags;
+    return 0;
+}
 
 /* Diagnostics: total bytes currently mapped via TempMem vs app heap. */
 size_t os9_mmap_total_bytes(void);
