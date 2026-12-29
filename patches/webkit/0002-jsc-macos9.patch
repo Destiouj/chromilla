@@ -1,3 +1,48 @@
+--- a/Source/JavaScriptCore/bytecode/BytecodeIntrinsicRegistry.cpp
++++ b/Source/JavaScriptCore/bytecode/BytecodeIntrinsicRegistry.cpp
+@@ -51,16 +51,42 @@
+ 
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(BytecodeIntrinsicRegistry);
+ 
++#if OS(MACOS9)
++extern "C" void os9_wtf_trace(const char*);
++#define INITIALIZE_BYTECODE_INTRINSIC_NAMES_TO_SET(name) do { \
++    auto* _impl = vm.propertyNames->builtinNames().name##PrivateName().impl(); \
++    if (!_impl) { os9_wtf_trace("BIR NULL fn: " #name); } \
++    else { m_bytecodeIntrinsicMap.add(_impl, Entry(&BytecodeIntrinsicNode::emit_intrinsic_##name)); } \
++} while (0);
++#define INITIALIZE_BYTECODE_INTRINSIC_NAMES_TO_SET_FOR_LINK_TIME_CONSTANT(name, code) do { \
++    auto* _impl = vm.propertyNames->builtinNames().name##PrivateName().impl(); \
++    if (!_impl) { os9_wtf_trace("BIR NULL ltc: " #name); } \
++    else { m_bytecodeIntrinsicMap.add(_impl, JSC::LinkTimeConstant::name); } \
++} while (0);
++#else
+ #define INITIALIZE_BYTECODE_INTRINSIC_NAMES_TO_SET(name) m_bytecodeIntrinsicMap.add(vm.propertyNames->builtinNames().name##PrivateName().impl(), Entry(&BytecodeIntrinsicNode::emit_intrinsic_##name));
+ #define INITIALIZE_BYTECODE_INTRINSIC_NAMES_TO_SET_FOR_LINK_TIME_CONSTANT(name, code) m_bytecodeIntrinsicMap.add(vm.propertyNames->builtinNames().name##PrivateName().impl(), JSC::LinkTimeConstant::name);
++#endif
+ 
+ BytecodeIntrinsicRegistry::BytecodeIntrinsicRegistry(VM& vm)
+     : m_vm(vm)
+     , m_bytecodeIntrinsicMap()
+ {
++#if OS(MACOS9)
++    os9_wtf_trace("BIR: functions");
++#endif
+     JSC_COMMON_BYTECODE_INTRINSIC_FUNCTIONS_EACH_NAME(INITIALIZE_BYTECODE_INTRINSIC_NAMES_TO_SET)
++#if OS(MACOS9)
++    os9_wtf_trace("BIR: constants");
++#endif
+     JSC_COMMON_BYTECODE_INTRINSIC_CONSTANTS_EACH_NAME(INITIALIZE_BYTECODE_INTRINSIC_NAMES_TO_SET)
++#if OS(MACOS9)
++    os9_wtf_trace("BIR: linkTimeConstants");
++#endif
+     JSC_FOREACH_LINK_TIME_CONSTANTS(INITIALIZE_BYTECODE_INTRINSIC_NAMES_TO_SET_FOR_LINK_TIME_CONSTANT)
++#if OS(MACOS9)
++    os9_wtf_trace("BIR: strongHandles");
++#endif
+ 
+     m_undefined.set(m_vm, jsUndefined());
+     m_Infinity.set(m_vm, jsDoubleNumber(std::numeric_limits<double>::infinity()));
 --- a/Source/JavaScriptCore/bytecode/BytecodeRewriter.h
 +++ b/Source/JavaScriptCore/bytecode/BytecodeRewriter.h
 @@ -236,7 +236,7 @@
