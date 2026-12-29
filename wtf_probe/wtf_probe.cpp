@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -221,15 +222,15 @@ int main()
     std::string conv_detail;
     {
         const char utf8_in[] = "Chromilla \xC3\xA9\xC3\xA0 WebKit";
-        icu::UnicodeString us = icu::UnicodeString::fromUTF8(utf8_in);
+        U_ICU_NAMESPACE::UnicodeString us = U_ICU_NAMESPACE::UnicodeString::fromUTF8(utf8_in);
         std::string utf8_out;
         us.toUTF8String(utf8_out);
-        icu::UnicodeString upper = us;
+        U_ICU_NAMESPACE::UnicodeString upper = us;
         upper.toUpper();
         std::string upper_utf8;
         upper.toUTF8String(upper_utf8);
         icu_conv_ok = (utf8_out == utf8_in) && (upper_utf8.find("CHROMILLA") == 0);
-        std::snprintf(buf, sizeof(buf), "len=%d upper=%s", us.length(), upper_utf8.c_str());
+        std::snprintf(buf, sizeof(buf), "len=%d upper=%s", static_cast<int>(us.length()), upper_utf8.c_str());
         conv_detail = buf;
     }
     ui_check(ui, "icu-utf8-utf16be-case", icu_conv_ok, conv_detail);
@@ -246,7 +247,9 @@ int main()
         sb.append(s);
         sb.append(" [WTF 2.44.4]"_s);
         WTF::String built = sb.toString();
-        auto b64 = WTF::base64EncodeToString(built.utf8().span());
+        auto built_utf8 = built.utf8();
+        auto b64 = WTF::base64EncodeToString(
+            std::span<const uint8_t>(reinterpret_cast<const uint8_t *>(built_utf8.data()), built_utf8.length()));
         str_ok = (built == "Hello, Mac OS 9! [WTF 2.44.4]"_s) &&
                  !b64.isEmpty() &&
                  (s.convertToASCIILowercase() == "hello, mac os 9!"_s);
