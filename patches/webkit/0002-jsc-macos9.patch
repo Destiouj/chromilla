@@ -304,6 +304,31 @@
  
      ALWAYS_INLINE const String& add(unsigned i)
      {
+--- a/Source/JavaScriptCore/runtime/Options.cpp
++++ b/Source/JavaScriptCore/runtime/Options.cpp
+@@ -216,15 +216,19 @@
+     return std::nullopt;
+ }
+ 
+-#if CPU(ADDRESS64) || OS(DARWIN)
++#if CPU(ADDRESS64) || OS(DARWIN) || OS(MACOS9)
+ template<>
+ std::optional<OptionsStorage::Size> parse(const char* string)
+ {
+     size_t value;
++#if OS(MACOS9)
++    if (sscanf(string, "%lu", &value) == 1)
++#else
+     if (sscanf(string, "%zu", &value) == 1)
++#endif
+         return value;
+     return std::nullopt;
+ }
+-#endif // CPU(ADDRESS64) || OS(DARWIN)
++#endif // CPU(ADDRESS64) || OS(DARWIN) || OS(MACOS9)
+ 
+ template<>
+ std::optional<OptionsStorage::Double> parse(const char* string)
 --- a/Source/JavaScriptCore/runtime/PredictionFileCreatingFuzzerAgent.cpp
 +++ b/Source/JavaScriptCore/runtime/PredictionFileCreatingFuzzerAgent.cpp
 @@ -25,6 +25,10 @@

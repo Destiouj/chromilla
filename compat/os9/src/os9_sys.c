@@ -5,6 +5,10 @@
 
 #include <errno.h>
 #include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 typedef struct {
@@ -60,4 +64,118 @@ long sysconf(int name)
 size_t os9_free_temp_mem(void)
 {
     return (size_t)TempFreeMem();
+}
+
+/* Minimal POSIX filesystem / rusage shims needed by libstdc++ std::filesystem
+ * (fs_ops.o) and WebKit WTF (CPUTimePOSIX / FileSystemPOSIX) on Mac OS 9. */
+
+int getrusage(int who, struct rusage *usage)
+{
+    (void)who;
+    if (!usage) {
+        errno = EFAULT;
+        return -1;
+    }
+    memset(usage, 0, sizeof(*usage));
+    return 0;
+}
+
+int fsync(int fd)
+{
+    (void)fd;
+    return 0;
+}
+
+int ftruncate(int fd, off_t length)
+{
+    (void)fd;
+    (void)length;
+    errno = ENOSYS;
+    return -1;
+}
+
+int truncate(const char *path, off_t length)
+{
+    (void)path;
+    (void)length;
+    errno = ENOSYS;
+    return -1;
+}
+
+int chdir(const char *path)
+{
+    (void)path;
+    errno = ENOSYS;
+    return -1;
+}
+
+char *getcwd(char *buf, size_t size)
+{
+    if (!buf) {
+        size_t n = size > 2 ? size : 2;
+        buf = (char *)malloc(n);
+        if (!buf) {
+            errno = ENOMEM;
+            return NULL;
+        }
+        buf[0] = ':';
+        buf[1] = '\0';
+        return buf;
+    }
+    if (size < 2) {
+        errno = ERANGE;
+        return NULL;
+    }
+    buf[0] = ':';
+    buf[1] = '\0';
+    return buf;
+}
+
+int mkdir(const char *path, mode_t mode)
+{
+    (void)path;
+    (void)mode;
+    errno = ENOSYS;
+    return -1;
+}
+
+int symlink(const char *target, const char *linkpath)
+{
+    (void)target;
+    (void)linkpath;
+    errno = ENOSYS;
+    return -1;
+}
+
+ssize_t readlink(const char *path, char *buf, size_t bufsiz)
+{
+    (void)path;
+    (void)buf;
+    (void)bufsiz;
+    errno = ENOSYS;
+    return -1;
+}
+
+int fchmod(int fd, mode_t mode)
+{
+    (void)fd;
+    (void)mode;
+    return 0;
+}
+
+int fchmodat(int dirfd, const char *pathname, mode_t mode, int flags)
+{
+    (void)dirfd;
+    (void)pathname;
+    (void)mode;
+    (void)flags;
+    return 0;
+}
+
+long pathconf(const char *path, int name)
+{
+    (void)path;
+    (void)name;
+    errno = ENOSYS;
+    return -1L;
 }
