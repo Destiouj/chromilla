@@ -415,7 +415,6 @@ if(CHROMILLA_BUILD_JSC AND TARGET WTF AND EXISTS "${WEBKIT_ROOT}/Source/JavaScri
         -std=gnu++20
         -O2
         -ffp-contract=off
-        -fno-slp-vectorize
         -fno-strict-aliasing
         -fno-exceptions
         -fno-rtti
