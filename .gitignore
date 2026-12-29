@@ -1,0 +1,11 @@
+build/
+toolchain/Retro68/
+toolchain/build/
+third_party/webkit/
+*.o
+*.a
+*.dsk
+*.bin
+*.hqx
+*.APPL
+.DS_Store
