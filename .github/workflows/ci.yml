@@ -64,7 +64,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q cmake ninja-build
+          sudo apt-get install -y -q $RETRO68_DEPS
       - name: Build ChromillaProbe (PPC32 PEF, C++20)
         run: |
           chmod +x build.sh toolchain/*.sh tools/*.sh
