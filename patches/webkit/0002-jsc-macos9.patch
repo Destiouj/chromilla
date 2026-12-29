@@ -1,3 +1,62 @@
+--- a/Source/JavaScriptCore/bytecode/BytecodeRewriter.h
++++ b/Source/JavaScriptCore/bytecode/BytecodeRewriter.h
+@@ -236,7 +236,7 @@
+     void applyModification();
+     void adjustJumpTargetsInFragment(unsigned finalOffset, Insertion&);
+ 
+-    int adjustJumpTarget(InsertionPoint startPoint, InsertionPoint jumpTargetPoint);
++    int32_t adjustJumpTarget(InsertionPoint startPoint, InsertionPoint jumpTargetPoint);
+     template<typename Iterator> int calculateDifference(Iterator begin, Iterator end);
+ 
+     BytecodeGenerator& m_bytecodeGenerator;
+--- a/Source/JavaScriptCore/bytecode/MetadataTable.cpp
++++ b/Source/JavaScriptCore/bytecode/MetadataTable.cpp
+@@ -84,7 +84,7 @@
+ 
+ void MetadataTable::validate() const
+ {
+-    auto getOffset = [&](unsigned i) {
++    auto getOffset = [&](unsigned i) -> uint32_t {
+         unsigned offset = offsetTable16()[i];
+         if (offset)
+             return offset;
+--- a/Source/JavaScriptCore/parser/ParserTokens.h
++++ b/Source/JavaScriptCore/parser/ParserTokens.h
+@@ -216,6 +216,12 @@
+     JSTextPosition operator+(unsigned adjustment) const { return *this + static_cast<int>(adjustment); }
+     JSTextPosition operator-(int adjustment) const { return *this + (- adjustment); }
+     JSTextPosition operator-(unsigned adjustment) const { return *this + (- static_cast<int>(adjustment)); }
++#if OS(MACOS9)
++    JSTextPosition operator+(int32_t adjustment) const { return *this + static_cast<int>(adjustment); }
++    JSTextPosition operator+(uint32_t adjustment) const { return *this + static_cast<int>(adjustment); }
++    JSTextPosition operator-(int32_t adjustment) const { return *this + (- static_cast<int>(adjustment)); }
++    JSTextPosition operator-(uint32_t adjustment) const { return *this + (- static_cast<int>(adjustment)); }
++#endif
+ 
+     operator int() const { return offset; }
+     explicit operator bool() const { return *this != JSTextPosition(); }
+--- a/Source/JavaScriptCore/runtime/ArrayPrototypeInlines.h
++++ b/Source/JavaScriptCore/runtime/ArrayPrototypeInlines.h
+@@ -159,7 +159,7 @@
+ 
+     if (isJSArray(thisObj)) {
+         JSArray* array = asArray(thisObj);
+-        uint32_t header32 = static_cast<uint32_t>(header);
++        unsigned header32 = static_cast<unsigned>(header);
+         ASSERT(header32 == header);
+         if (array->length() == length && array->shiftCount<shiftCountMode>(globalObject, header32, static_cast<uint32_t>(count)))
+             return;
+--- a/Source/JavaScriptCore/runtime/ClonedArguments.cpp
++++ b/Source/JavaScriptCore/runtime/ClonedArguments.cpp
+@@ -298,7 +298,7 @@
+     case ALL_CONTIGUOUS_INDEXING_TYPES: {
+         auto& butterfly = *this->butterfly();
+         auto data = butterfly.contiguous().data();
+-        unsigned limit = std::min(length + offset, butterfly.vectorLength());
++        unsigned limit = std::min<unsigned>(length + offset, butterfly.vectorLength());
+         unsigned i;
+         for (i = offset; i < limit; ++i) {
+             JSValue value = data[i].get();
 --- a/Source/JavaScriptCore/runtime/ClonedArguments.h
 +++ b/Source/JavaScriptCore/runtime/ClonedArguments.h
 @@ -61,7 +61,7 @@
@@ -9,6 +68,17 @@
          } else {
              lengthValue = get(globalObject, vm.propertyNames->length);
              RETURN_IF_EXCEPTION(scope, 0);
+--- a/Source/JavaScriptCore/runtime/DirectArguments.cpp
++++ b/Source/JavaScriptCore/runtime/DirectArguments.cpp
+@@ -154,7 +154,7 @@
+ void DirectArguments::copyToArguments(JSGlobalObject* globalObject, JSValue* firstElementDest, unsigned offset, unsigned length)
+ {
+     if (!m_mappedArguments) {
+-        unsigned limit = std::min(length + offset, m_length);
++        unsigned limit = std::min<unsigned>(length + offset, m_length);
+         unsigned i;
+         for (i = offset; i < limit; ++i)
+             firstElementDest[i - offset] = storage()[i].get();
 --- a/Source/JavaScriptCore/runtime/Identifier.h
 +++ b/Source/JavaScriptCore/runtime/Identifier.h
 @@ -130,6 +130,10 @@
@@ -22,6 +92,19 @@
      JS_EXPORT_PRIVATE static Identifier from(VM&, double y);
      ALWAYS_INLINE static Identifier from(VM& vm, uint64_t y)
      {
+--- a/Source/JavaScriptCore/runtime/JSBigInt.h
++++ b/Source/JavaScriptCore/runtime/JSBigInt.h
+@@ -72,6 +72,10 @@
+     JS_EXPORT_PRIVATE static JSBigInt* createFrom(JSGlobalObject*, int32_t value);
+     static JSBigInt* tryCreateFrom(VM&, int32_t value);
+     static JSBigInt* createFrom(JSGlobalObject*, uint32_t value);
++#if OS(MACOS9)
++    ALWAYS_INLINE static JSBigInt* createFrom(JSGlobalObject* globalObject, int value) { return createFrom(globalObject, static_cast<int32_t>(value)); }
++    ALWAYS_INLINE static JSBigInt* createFrom(JSGlobalObject* globalObject, unsigned value) { return createFrom(globalObject, static_cast<uint32_t>(value)); }
++#endif
+     JS_EXPORT_PRIVATE static JSBigInt* createFrom(JSGlobalObject*, int64_t value);
+     JS_EXPORT_PRIVATE static JSBigInt* createFrom(JSGlobalObject*, uint64_t value);
+     JS_EXPORT_PRIVATE static JSBigInt* createFrom(JSGlobalObject*, Int128 value);
 --- a/Source/JavaScriptCore/runtime/JSCJSValue.h
 +++ b/Source/JavaScriptCore/runtime/JSCJSValue.h
 @@ -334,6 +334,10 @@
@@ -56,6 +139,17 @@
  ALWAYS_INLINE JSValue JSValue::get(JSGlobalObject* globalObject, uint64_t propertyName) const
  {
      if (LIKELY(propertyName <= std::numeric_limits<unsigned>::max()))
+--- a/Source/JavaScriptCore/runtime/JSObject.cpp
++++ b/Source/JavaScriptCore/runtime/JSObject.cpp
+@@ -1683,7 +1683,7 @@
+     const bool hasIndexingHeader = true;
+     Butterfly* oldButterfly = butterfly();
+     size_t propertyCapacity = 0;
+-    unsigned newVectorLength = Butterfly::optimalContiguousVectorLength(propertyCapacity, std::min(oldButterfly->vectorLength() * 2, MAX_STORAGE_VECTOR_LENGTH));
++    unsigned newVectorLength = Butterfly::optimalContiguousVectorLength(propertyCapacity, std::min<unsigned>(oldButterfly->vectorLength() * 2, MAX_STORAGE_VECTOR_LENGTH));
+     Butterfly* newButterfly = Butterfly::createUninitialized(vm, this, 0, propertyCapacity, hasIndexingHeader, newVectorLength * sizeof(JSValue));
+ 
+     gcSafeMemcpy(newButterfly->propertyStorage(), oldButterfly->propertyStorage(), oldButterfly->vectorLength() * sizeof(JSValue) + sizeof(IndexingHeader));
 --- a/Source/JavaScriptCore/runtime/JSObject.h
 +++ b/Source/JavaScriptCore/runtime/JSObject.h
 @@ -152,6 +152,9 @@
@@ -92,7 +186,7 @@
      ALWAYS_INLINE bool putByIndexInline(JSGlobalObject* globalObject, uint64_t propertyName, JSValue value, bool shouldThrow)
      {
          VM& vm = getVM(globalObject);
-@@ -327,6 +340,17 @@
+@@ -327,6 +340,33 @@
          return putDirectIndex(globalObject, propertyName, value, 0, PutDirectIndexLikePutDirect);
      }
  
@@ -105,12 +199,28 @@
 +    {
 +        return putDirectIndex(globalObject, static_cast<unsigned>(propertyName), value, 0, PutDirectIndexLikePutDirect);
 +    }
++    ALWAYS_INLINE bool putDirectIndex(JSGlobalObject* globalObject, int propertyName, JSValue value, unsigned attributes, PutDirectIndexMode mode)
++    {
++        return putDirectIndex(globalObject, static_cast<unsigned>(propertyName), value, attributes, mode);
++    }
++    ALWAYS_INLINE bool putDirectIndex(JSGlobalObject* globalObject, int propertyName, JSValue value)
++    {
++        return putDirectIndex(globalObject, static_cast<unsigned>(propertyName), value, 0, PutDirectIndexLikePutDirect);
++    }
++    ALWAYS_INLINE bool putDirectIndex(JSGlobalObject* globalObject, int32_t propertyName, JSValue value, unsigned attributes, PutDirectIndexMode mode)
++    {
++        return putDirectIndex(globalObject, static_cast<unsigned>(propertyName), value, attributes, mode);
++    }
++    ALWAYS_INLINE bool putDirectIndex(JSGlobalObject* globalObject, int32_t propertyName, JSValue value)
++    {
++        return putDirectIndex(globalObject, static_cast<unsigned>(propertyName), value, 0, PutDirectIndexLikePutDirect);
++    }
 +#endif
 +
      ALWAYS_INLINE bool putDirectIndex(JSGlobalObject* globalObject, uint64_t propertyName, JSValue value, unsigned attributes, PutDirectIndexMode mode)
      {
          if (LIKELY(propertyName <= MAX_ARRAY_INDEX))
-@@ -377,6 +401,13 @@
+@@ -377,6 +417,13 @@
          }
      }
  
@@ -124,7 +234,7 @@
      bool canGetIndexQuickly(uint64_t i) const
      {
          ASSERT(i <= maxSafeInteger());
-@@ -446,6 +477,13 @@
+@@ -446,6 +493,13 @@
          return JSValue();
      }
  
@@ -138,7 +248,7 @@
      JSValue tryGetIndexQuickly(uint64_t i) const
      {
          ASSERT(i <= maxSafeInteger());
-@@ -749,6 +787,12 @@
+@@ -749,6 +803,12 @@
  
      JS_EXPORT_PRIVATE bool hasProperty(JSGlobalObject*, PropertyName) const;
      JS_EXPORT_PRIVATE bool hasProperty(JSGlobalObject*, unsigned propertyName) const;
@@ -181,3 +291,42 @@
  inline JSValue JSObject::get(JSGlobalObject* globalObject, uint64_t propertyName) const
  {
      if (LIKELY(propertyName <= MAX_ARRAY_INDEX))
+--- a/Source/JavaScriptCore/runtime/NumericStrings.h
++++ b/Source/JavaScriptCore/runtime/NumericStrings.h
+@@ -80,6 +80,10 @@
+         entry.jsString = nullptr;
+         return entry.value;
+     }
++#if OS(MACOS9)
++    ALWAYS_INLINE const String& add(int32_t i) { return add(static_cast<int>(i)); }
++    ALWAYS_INLINE const String& add(uint32_t i) { return add(static_cast<unsigned>(i)); }
++#endif
+ 
+     ALWAYS_INLINE const String& add(unsigned i)
+     {
+--- a/Source/JavaScriptCore/runtime/PredictionFileCreatingFuzzerAgent.cpp
++++ b/Source/JavaScriptCore/runtime/PredictionFileCreatingFuzzerAgent.cpp
+@@ -25,6 +25,10 @@
+ 
+ #include "config.h"
+ #include "PredictionFileCreatingFuzzerAgent.h"
++#include <cinttypes>
++#ifndef PRIx64
++#define PRIx64 "llx"
++#endif
+ #include <wtf/DataLog.h>
+ #include <wtf/TZoneMallocInlines.h>
+ 
+--- a/Source/JavaScriptCore/tools/VMInspector.cpp
++++ b/Source/JavaScriptCore/tools/VMInspector.cpp
+@@ -25,6 +25,10 @@
+ 
+ #include "config.h"
+ #include "VMInspector.h"
++#include <cinttypes>
++#ifndef PRIx64
++#define PRIx64 "llx"
++#endif
+ 
+ #include "CodeBlock.h"
+ #include "CodeBlockSet.h"

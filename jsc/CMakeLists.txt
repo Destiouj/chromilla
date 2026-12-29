@@ -363,18 +363,16 @@ if(CHROMILLA_BUILD_JSC AND TARGET WTF AND EXISTS "${WEBKIT_ROOT}/Source/JavaScri
     list(APPEND JSC_ALL_GEN_DEPS ${JSC_INSPECTOR_OUTS})
 
     # Common JSC include dirs and compile flags
+    # IMPORTANT: JSC_SRC MUST precede wtf/derived so #include "config.h" resolves
+    # to Source/JavaScriptCore/config.h (defining JS_EXPORT_PRIVATE, TZoneMalloc, etc.)
+    # rather than WTF's wtf/derived/config.h.
     set(JSC_INCLUDE_DIRS
-        "${CMAKE_BINARY_DIR}/wtf/derived"
-        "${CMAKE_BINARY_DIR}/wtf/derived/include"
-        "${WTF_SRC}"
-        "${ICU_PPC_ROOT}/include"
-        "${CMAKE_SOURCE_DIR}/compat/os9/include"
+        "${JSC_SRC}"
         "${JSC_DERIVED}/include"
         "${JSC_DERIVED}"
         "${JSC_DERIVED}/inspector"
         "${JSC_DERIVED}/runtime"
         "${JSC_DERIVED}/yarr"
-        "${JSC_SRC}"
         "${JSC_SRC}/API"
         "${JSC_SRC}/assembler"
         "${JSC_SRC}/b3"
@@ -404,6 +402,11 @@ if(CHROMILLA_BUILD_JSC AND TARGET WTF AND EXISTS "${WEBKIT_ROOT}/Source/JavaScri
         "${JSC_SRC}/wasm"
         "${JSC_SRC}/wasm/js"
         "${JSC_SRC}/yarr"
+        "${CMAKE_BINARY_DIR}/wtf/derived"
+        "${CMAKE_BINARY_DIR}/wtf/derived/include"
+        "${WTF_SRC}"
+        "${ICU_PPC_ROOT}/include"
+        "${CMAKE_SOURCE_DIR}/compat/os9/include"
     )
 
     set(JSC_EXTRACTOR_INC_FLAGS)

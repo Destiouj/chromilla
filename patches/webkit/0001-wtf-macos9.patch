@@ -28,37 +28,99 @@
  
  namespace WTF {
 +#if OS(MACOS9)
-+static constexpr bool OS_MACOS9_NEWLIB = true;
++template<typename T> using OS9ArithNorm = std::conditional_t<std::is_same_v<T, long>, int, std::conditional_t<std::is_same_v<T, unsigned long>, unsigned, T>>;
 +#else
-+static constexpr bool OS_MACOS9_NEWLIB = false;
++template<typename T> using OS9ArithNorm = T;
 +#endif
  
  enum class CheckedState {
      DidOverflow,
-@@ -595,7 +600,10 @@
+@@ -595,7 +600,14 @@
  
  template <typename U, typename V, typename R> static inline bool safeAdd(U lhs, V rhs, R& result)
  {
 -    return ArithmeticOperations<U, V, R>::add(lhs, rhs, result);
-+    if constexpr (OS_MACOS9_NEWLIB && std::is_same_v<U, unsigned long> && std::is_same_v<V, int> && std::is_same_v<R, unsigned long>)
-+        return ArithmeticOperations<unsigned, int, unsigned>::add(static_cast<unsigned>(lhs), rhs, reinterpret_cast<unsigned&>(result));
-+    else
-+        return ArithmeticOperations<U, V, R>::add(lhs, rhs, result);
++#if OS(MACOS9)
++    OS9ArithNorm<R> normResult;
++    bool ok = ArithmeticOperations<OS9ArithNorm<U>, OS9ArithNorm<V>, OS9ArithNorm<R>>::add(static_cast<OS9ArithNorm<U>>(lhs), static_cast<OS9ArithNorm<V>>(rhs), normResult);
++    if (ok) result = static_cast<R>(normResult);
++    return ok;
++#else
++    return ArithmeticOperations<U, V, R>::add(lhs, rhs, result);
++#endif
  }
  
  template <class OverflowHandler, typename U, typename V, typename R, typename = std::enable_if_t<!std::is_scalar<OverflowHandler>::value>>
-@@ -623,7 +631,10 @@
+@@ -609,7 +621,14 @@
+ 
+ template <typename U, typename V, typename R> static inline bool safeSub(U lhs, V rhs, R& result)
+ {
+-    return ArithmeticOperations<U, V, R>::sub(lhs, rhs, result);
++#if OS(MACOS9)
++    OS9ArithNorm<R> normResult;
++    bool ok = ArithmeticOperations<OS9ArithNorm<U>, OS9ArithNorm<V>, OS9ArithNorm<R>>::sub(static_cast<OS9ArithNorm<U>>(lhs), static_cast<OS9ArithNorm<V>>(rhs), normResult);
++    if (ok) result = static_cast<R>(normResult);
++    return ok;
++#else
++    return ArithmeticOperations<U, V, R>::sub(lhs, rhs, result);
++#endif
+ }
+ 
+ template <class OverflowHandler, typename U, typename V, typename R, typename = std::enable_if_t<!std::is_scalar<OverflowHandler>::value>>
+@@ -623,12 +642,26 @@
  
  template <typename U, typename V, typename R> static inline bool safeMultiply(U lhs, V rhs, R& result)
  {
 -    return ArithmeticOperations<U, V, R>::multiply(lhs, rhs, result);
-+    if constexpr (OS_MACOS9_NEWLIB && std::is_same_v<U, unsigned long> && std::is_same_v<V, int> && std::is_same_v<R, unsigned long>)
-+        return ArithmeticOperations<unsigned, int, unsigned>::multiply(static_cast<unsigned>(lhs), rhs, reinterpret_cast<unsigned&>(result));
-+    else
-+        return ArithmeticOperations<U, V, R>::multiply(lhs, rhs, result);
++#if OS(MACOS9)
++    OS9ArithNorm<R> normResult;
++    bool ok = ArithmeticOperations<OS9ArithNorm<U>, OS9ArithNorm<V>, OS9ArithNorm<R>>::multiply(static_cast<OS9ArithNorm<U>>(lhs), static_cast<OS9ArithNorm<V>>(rhs), normResult);
++    if (ok) result = static_cast<R>(normResult);
++    return ok;
++#else
++    return ArithmeticOperations<U, V, R>::multiply(lhs, rhs, result);
++#endif
  }
  
  template <typename U, typename V, typename R> static inline bool safeDivide(U lhs, V rhs, R& result)
+ {
+-    return ArithmeticOperations<U, V, R>::divide(lhs, rhs, result);
++#if OS(MACOS9)
++    OS9ArithNorm<R> normResult;
++    bool ok = ArithmeticOperations<OS9ArithNorm<U>, OS9ArithNorm<V>, OS9ArithNorm<R>>::divide(static_cast<OS9ArithNorm<U>>(lhs), static_cast<OS9ArithNorm<V>>(rhs), normResult);
++    if (ok) result = static_cast<R>(normResult);
++    return ok;
++#else
++    return ArithmeticOperations<U, V, R>::divide(lhs, rhs, result);
++#endif
+ }
+ 
+ template <class OverflowHandler, typename U, typename V, typename R, typename = std::enable_if_t<!std::is_scalar<OverflowHandler>::value>>
+@@ -651,7 +684,11 @@
+ 
+ template <typename U, typename V> static inline bool safeEquals(U lhs, V rhs)
+ {
+-    return ArithmeticOperations<U, V>::equals(lhs, rhs);
++#if OS(MACOS9)
++    return ArithmeticOperations<OS9ArithNorm<U>, OS9ArithNorm<V>>::equals(static_cast<OS9ArithNorm<U>>(lhs), static_cast<OS9ArithNorm<V>>(rhs));
++#else
++    return ArithmeticOperations<U, V>::equals(lhs, rhs);
++#endif
+ }
+ 
+ enum ResultOverflowedTag { ResultOverflowed };
+--- a/Source/WTF/wtf/CryptographicallyRandomNumber.h
++++ b/Source/WTF/wtf/CryptographicallyRandomNumber.h
+@@ -33,6 +33,9 @@
+ 
+ // Returns a cryptographically secure pseudo-random number in the range [0, UINT_MAX].
+ template<> WTF_EXPORT_PRIVATE unsigned cryptographicallyRandomNumber<unsigned>();
++#if OS(MACOS9)
++template<> inline unsigned long cryptographicallyRandomNumber<unsigned long>() { return cryptographicallyRandomNumber<unsigned>(); }
++#endif
+ 
+ // Returns a cryptographically secure pseudo-random number in the range [0, UINT64_MAX].
+ template<> WTF_EXPORT_PRIVATE uint64_t cryptographicallyRandomNumber<uint64_t>();
 --- a/Source/WTF/wtf/CurrentTime.cpp
 +++ b/Source/WTF/wtf/CurrentTime.cpp
 @@ -32,6 +32,9 @@
@@ -111,6 +173,18 @@
  #else
  
  void* fastAlignedMalloc(size_t alignment, size_t size) 
+--- a/Source/WTF/wtf/JSONValues.h
++++ b/Source/WTF/wtf/JSONValues.h
+@@ -78,6 +78,9 @@
+     static Ref<Value> null();
+     static Ref<Value> create(bool);
+     static Ref<Value> create(int);
++#if OS(MACOS9)
++    static Ref<Value> create(long value) { return create(static_cast<int>(value)); }
++#endif
+     static Ref<Value> create(double);
+     static Ref<Value> create(const String&);
+     template<class T>
 --- a/Source/WTF/wtf/PageBlock.cpp
 +++ b/Source/WTF/wtf/PageBlock.cpp
 @@ -46,6 +46,13 @@
@@ -251,6 +325,23 @@
  #elif OS(UNIX)
      int m_fd { -1 };
  #else
+--- a/Source/WTF/wtf/RawHex.h
++++ b/Source/WTF/wtf/RawHex.h
+@@ -80,6 +80,14 @@
+     explicit RawHex(uintptr_t value)
+         : m_ptr(reinterpret_cast<void*>(value))
+     { }
++#if OS(MACOS9)
++    explicit RawHex(int value)
++        : RawHex(static_cast<intptr_t>(value))
++    { }
++    explicit RawHex(unsigned value)
++        : RawHex(static_cast<uintptr_t>(value))
++    { }
++#endif
+ 
+     const void* ptr() const { return m_ptr; }
+ 
 --- a/Source/WTF/wtf/SaturatedArithmetic.h
 +++ b/Source/WTF/wtf/SaturatedArithmetic.h
 @@ -45,7 +45,7 @@
@@ -314,6 +405,18 @@
  #else
  #error Need a way to get the stack bounds on this platform
  #endif
+--- a/Source/WTF/wtf/StdLibExtras.h
++++ b/Source/WTF/wtf/StdLibExtras.h
+@@ -160,6 +160,9 @@
+     bits = (bits & 0x33333333) + ((bits >> 2) & 0x33333333);
+     return (((bits + (bits >> 4)) & 0xF0F0F0F) * 0x1010101) >> 24;
+ }
++#if OS(MACOS9)
++inline size_t bitCount(unsigned long bits) { return bitCount(static_cast<unsigned>(bits)); }
++#endif
+ 
+ inline size_t bitCount(uint64_t bits)
+ {
 --- a/Source/WTF/wtf/WTFConfig.cpp
 +++ b/Source/WTF/wtf/WTFConfig.cpp
 @@ -52,7 +52,11 @@
