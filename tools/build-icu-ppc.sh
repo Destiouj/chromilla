@@ -52,11 +52,16 @@ if [ ! -f "$work/host/bin/icupkg" ]; then
 fi
 
 # 2. Cross-compile static PPC32 BE ICU libraries using Retro68 GCC 16.1.0
+# ICU 74.2 has no built-in mh-* fragment for powerpc-apple-macos; provide a
+# static-friendly mh-unknown derived from mh-linux (no -fPIC / shared SONAME).
+if [ ! -f "$work/icu/source/config/mh-unknown" ]; then
+    cp "$work/icu/source/config/mh-linux" "$work/icu/source/config/mh-unknown"
+fi
 mkdir -p "$work/ppc/data/out/tmp"
 export PATH="$RETRO68/bin:$PATH"
 OS9_INC="$here/compat/os9/include"
 
-COMMON_FLAGS="-O2 -I$OS9_INC -DU_STATIC_IMPLEMENTATION -DU_ENABLE_DYLOAD=0 -DU_HAVE_POPEN=0 -DU_HAVE_NL_LANGINFO_CODESET=0 -DU_HAVE_TZSET=0 -DU_HAVE_TZNAME=0 -DU_TIMEZONE=0 -DU_HAVE_STRTOD_L=0 -DU_HAVE_MMAP=0 -DU_HAVE_DIRENT_H=1 -DU_USING_ICU_NAMESPACE=1"
+COMMON_FLAGS="-O2 -I$OS9_INC -DU_STATIC_IMPLEMENTATION -DU_ENABLE_DYLOAD=0 -DU_HAVE_POPEN=0 -DU_HAVE_NL_LANGINFO_CODESET=0 -DU_HAVE_TZSET=0 -DU_HAVE_TZNAME=0 -DU_TIMEZONE=0 -DU_HAVE_STRTOD_L=0 -DU_HAVE_MMAP=0 -DU_HAVE_DIRENT_H=1 -DU_USING_ICU_NAMESPACE=1 -DU_CHARSET_IS_UTF8=1"
 
 (
     cd "$work/ppc"
@@ -73,7 +78,9 @@ COMMON_FLAGS="-O2 -I$OS9_INC -DU_STATIC_IMPLEMENTATION -DU_ENABLE_DYLOAD=0 -DU_H
         --disable-samples \
         --disable-tests \
         --disable-tools \
+        --disable-threads \
         --with-data-packaging=archive \
+        icu_cv_host_frag=mh-linux \
         CC="$RETRO68/bin/powerpc-apple-macos-gcc" \
         CXX="$RETRO68/bin/powerpc-apple-macos-g++" \
         AR="$RETRO68/bin/powerpc-apple-macos-ar" \
@@ -81,8 +88,14 @@ COMMON_FLAGS="-O2 -I$OS9_INC -DU_STATIC_IMPLEMENTATION -DU_ENABLE_DYLOAD=0 -DU_H
         CFLAGS="$COMMON_FLAGS" \
         CXXFLAGS="$COMMON_FLAGS -std=gnu++17"
     mkdir -p data/out/tmp data/out/build/icudt74b
-    make -j"$jobs" || make -j1
-    make install
+    # Build stubdata, common, and i18n (data is converted from host build via icupkg -tb below)
+    make -j"$jobs" -C stubdata
+    make -j"$jobs" -C common
+    make -j"$jobs" -C i18n
+    make -C stubdata install
+    make -C common install
+    make -C i18n install
+    make install-local || true
 )
 
 # 3. Convert little-endian host icudt74l.dat -> big-endian icudt74b.dat for PPC32 Mac OS 9!
