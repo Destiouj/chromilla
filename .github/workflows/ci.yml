@@ -217,7 +217,7 @@ jobs:
   stage2-jsc:
     name: Stage 2 — JavaScriptCore CLoop (libJavaScriptCore.a + JSCProbe PEF)
     if: github.event_name == 'workflow_dispatch' && inputs.build_stage2
-    needs: [toolchain, icu-ppc]
+    needs: [toolchain, icu-ppc, export-retro68]
     runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
     timeout-minutes: 180
     permissions:
@@ -235,34 +235,32 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Ensure /home/runner/.local/opt exists
-        run: mkdir -p /home/runner/.local/opt /home/runner/.ccache
-      - name: Restore Retro68 cache
-        uses: actions/cache/restore@v4
+        run: mkdir -p /home/runner/.local/opt /home/runner/.ccache /tmp/ci-deps
+      - name: Download Retro68 toolchain artifact
+        uses: actions/download-artifact@v4
         with:
-          path: /home/runner/.local/opt/retro68
-          key: retro68-${{ runner.os }}-${{ hashFiles('toolchain/build.sh') }}
-          fail-on-cache-miss: true
-      - name: Ensure Retro68 toolchain path symlink (portable across /home/runner and /root)
-        run: |
-          if [ "$HOME" != "/home/runner" ] && [ -d "$HOME/.local/opt/retro68" ] && [ ! -e /home/runner/.local/opt/retro68 ]; then
-            mkdir -p /home/runner/.local/opt
-            ln -sfn "$HOME/.local/opt/retro68" /home/runner/.local/opt/retro68
-          fi
-      - name: Restore ICU PPC cache
-        uses: actions/cache/restore@v4
+          name: retro68-ppc-linux
+          path: /tmp/ci-deps/retro68
+      - name: Download ICU PPC artifact
+        uses: actions/download-artifact@v4
         with:
+          name: chromilla-icu-ppc-74.2
           path: /home/runner/.local/opt/icu-ppc
-          key: icu-ppc-74.2-${{ runner.os }}-${{ hashFiles('tools/build-icu-ppc.sh', 'patches/icu/**') }}
-          fail-on-cache-miss: true
+      - name: Unpack Retro68 toolchain
+        run: |
+          tar -xf /tmp/ci-deps/retro68/retro68.tar -C /home/runner/.local/opt
+          rm -rf /tmp/ci-deps
+          chmod +x /home/runner/.local/opt/retro68/bin/* 2>/dev/null || true
+          /home/runner/.local/opt/retro68/bin/powerpc-apple-macos-g++ --version | head -n 1
+          ls -lh /home/runner/.local/opt/icu-ppc/lib/ /home/runner/.local/opt/icu-ppc/share/icu/
       - name: Restore JSC ccache
-        uses: actions/cache/restore@v4
+        uses: actions/cache@v4
         with:
           path: /home/runner/.ccache
           key: jsc-ccache-${{ runner.os }}-${{ github.sha }}-${{ github.run_id }}
           restore-keys: |
             jsc-ccache-${{ runner.os }}-${{ github.sha }}-
             jsc-ccache-${{ runner.os }}-
-            wtf-ccache-${{ runner.os }}-
       - name: Install build dependencies
         run: |
           SUDO=""
