@@ -41,7 +41,7 @@ case "$mode" in
             -DCMAKE_BUILD_TYPE=Release \
             -DCHROMILLA_BUILD_JSC=ON \
             $CCACHE_ARGS
-        cmake --build "$build_dir" --target JSCProbe "$@"
+        cmake --build "$build_dir" "$@"
         ls -lh "$build_dir/jsc/libJavaScriptCore.a" "$build_dir/jsc_probe/"
         ;;
     *)
