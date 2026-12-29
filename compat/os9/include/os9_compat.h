@@ -25,6 +25,9 @@ void os9_thread_yield(void);
  * this to Milla's full entropy pool). */
 int getentropy(void *buf, size_t buflen);
 
+int clock_gettime(clockid_t clk_id, struct timespec *tp);
+int nanosleep(const struct timespec *req, struct timespec *rem);
+
 /* Classic Mac OS 9 TempMem diagnostics. */
 size_t os9_free_temp_mem(void);
 

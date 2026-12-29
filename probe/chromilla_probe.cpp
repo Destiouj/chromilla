@@ -43,7 +43,7 @@ void ui_redraw(ProbeUI &ui)
     short y = 18;
     for (const auto &line : ui.lines) {
         MoveTo(10, y);
-        DrawText(line.data(), 0, static_cast<short>(line.size()));
+        DrawText(const_cast<char *>(line.data()), 0, static_cast<short>(line.size()));
         y += 14;
     }
 }
@@ -61,7 +61,7 @@ void ui_line(ProbeUI &ui, const std::string &line)
     TextSize(10);
     short y = static_cast<short>(18 + (ui.lines.size() - 1) * 14);
     MoveTo(10, y);
-    DrawText(line.data(), 0, static_cast<short>(line.size()));
+    DrawText(const_cast<char *>(line.data()), 0, static_cast<short>(line.size()));
 }
 
 void ui_check(ProbeUI &ui, const char *name, bool ok, const std::string &detail = "")

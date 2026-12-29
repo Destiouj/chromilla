@@ -1,20 +1,16 @@
 /* Classic Mac OS 9 <pthread.h> wrapper.
- * Uses newlib's <pthread.h> when present (so types match libstdc++), otherwise
- * declares the standard POSIX thread types implemented by os9_pthread.c. */
+ * Uses newlib's <pthread.h> types when present (so they match libstdc++),
+ * and always declares the POSIX thread functions implemented by os9_pthread.c. */
 #ifndef CHROMILLA_OS9_PTHREAD_H_
 #define CHROMILLA_OS9_PTHREAD_H_
 
-#if defined(__has_include_next) && __has_include_next(<pthread.h>)
-#include_next <pthread.h>
-#else
 #include <stddef.h>
 #include <stdint.h>
 #include <time.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
+#if defined(__has_include_next) && __has_include_next(<pthread.h>)
+#include_next <pthread.h>
+#else
 typedef uint32_t pthread_t;
 typedef uint32_t pthread_key_t;
 
@@ -54,19 +50,42 @@ typedef struct {
 typedef struct {
     int done;
 } pthread_once_t;
+#endif /* __has_include_next(<pthread.h>) */
 
+#ifndef PTHREAD_MUTEX_NORMAL
 #define PTHREAD_MUTEX_NORMAL     0
+#endif
+#ifndef PTHREAD_MUTEX_RECURSIVE
 #define PTHREAD_MUTEX_RECURSIVE  1
+#endif
+#ifndef PTHREAD_MUTEX_ERRORCHECK
 #define PTHREAD_MUTEX_ERRORCHECK 2
+#endif
+#ifndef PTHREAD_MUTEX_DEFAULT
 #define PTHREAD_MUTEX_DEFAULT    PTHREAD_MUTEX_NORMAL
-
+#endif
+#ifndef PTHREAD_CREATE_JOINABLE
 #define PTHREAD_CREATE_JOINABLE  0
+#endif
+#ifndef PTHREAD_CREATE_DETACHED
 #define PTHREAD_CREATE_DETACHED  1
-
-#define PTHREAD_MUTEX_INITIALIZER  {0, 0, 0, PTHREAD_MUTEX_NORMAL}
+#endif
+#ifndef PTHREAD_MUTEX_INITIALIZER
+#define PTHREAD_MUTEX_INITIALIZER  {0}
+#endif
+#ifndef PTHREAD_COND_INITIALIZER
 #define PTHREAD_COND_INITIALIZER   {0}
-#define PTHREAD_RWLOCK_INITIALIZER {0, 0}
+#endif
+#ifndef PTHREAD_RWLOCK_INITIALIZER
+#define PTHREAD_RWLOCK_INITIALIZER {0}
+#endif
+#ifndef PTHREAD_ONCE_INIT
 #define PTHREAD_ONCE_INIT          {0}
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 int pthread_create(pthread_t *thread, const pthread_attr_t *attr,
                    void *(*start_routine)(void *), void *arg);
@@ -116,6 +135,5 @@ int pthread_setspecific(pthread_key_t key, const void *value);
 #ifdef __cplusplus
 }
 #endif
-#endif /* __has_include_next(<pthread.h>) */
 
 #endif /* CHROMILLA_OS9_PTHREAD_H_ */
