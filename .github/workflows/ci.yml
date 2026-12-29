@@ -274,14 +274,14 @@ jobs:
         run: |
           export CCACHE_BASEDIR="$PWD"
           ccache -z || true
-          ./build.sh ppc -DCHROMILLA_BUILD_JSC=ON
+          ./build.sh ppc -DCHROMILLA_BUILD_JSC=ON -DICU_PPC_ROOT=/home/runner/.local/opt/icu-ppc
           ccache -s || true
           ls -lh build/ppc/jsc/libJavaScriptCore.a build/ppc/jsc_probe/
       - name: Save JSC ccache (even on partial compile)
         if: always()
         uses: actions/cache/save@v4
         with:
-          path: ~/.ccache
+          path: /home/runner/.ccache
           key: jsc-ccache-${{ runner.os }}-${{ github.sha }}-${{ github.run_id }}
       - name: Upload Stage 2 JSCProbe artifacts
         if: always()
@@ -294,7 +294,7 @@ jobs:
             build/ppc/jsc_probe/JSCProbe.dsk
             build/ppc/jsc_probe/JSCProbe.APPL
             build/ppc/jsc_probe/JSCProbe.pef
-            ~/.local/opt/icu-ppc/share/icu/icudt74b.dat
+            /home/runner/.local/opt/icu-ppc/share/icu/icudt74b.dat
       - name: Publish pre-release v0.3.0-stage2
         if: success() && github.ref == 'refs/heads/main'
         env:
