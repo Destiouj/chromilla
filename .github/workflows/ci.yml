@@ -106,7 +106,6 @@ jobs:
         with:
           path: ~/.local/opt/icu-ppc
           key: icu-ppc-74.2-${{ runner.os }}-${{ hashFiles('tools/build-icu-ppc.sh', 'patches/icu/**') }}
-          lookup-only: true
       - name: Restore Retro68 cache
         if: steps.icu_cache.outputs.cache-hit != 'true'
         uses: actions/cache/restore@v4
