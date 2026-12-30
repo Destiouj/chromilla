@@ -28,13 +28,17 @@
 #include "PolicyContainer.h"
 #include "ProcessWarming.h"
 #include "RenderElement.h"
+#include "RenderStyle.h"
 #include "RenderView.h"
 #include "ResourceError.h"
 #include "ResourceRequest.h"
 #include "ResourceResponse.h"
 #include "Settings.h"
 #include "SharedBuffer.h"
+#include "StyleResolveForDocument.h"
+#include "StyleScope.h"
 #include "SubresourceLoader.h"
+#include "UserAgentStyle.h"
 
 #include <JavaScriptCore/InitializeThreading.h>
 #include <JavaScriptCore/Options.h>
@@ -376,6 +380,21 @@ bool wc_probe_run(
                       static_cast<void *>(font->platformData().scaledFont()));
         step(fbuf);
     }
+
+    step("step 4b2-ua: UserAgentStyle::initDefaultStyleSheet()");
+    WebCore::Style::UserAgentStyle::initDefaultStyleSheet();
+
+    step("step 4b2-flush: doc->styleScope().flushPendingUpdate()");
+    if (auto *preDoc = mainFrame->document())
+        preDoc->styleScope().flushPendingUpdate();
+
+    step("step 4b2-resolver: doc->styleScope().resolver()");
+    if (auto *preDoc = mainFrame->document())
+        (void)preDoc->styleScope().resolver();
+
+    step("step 4b2-docstyle: Style::resolveForDocument(*doc)");
+    if (auto *preDoc = mainFrame->document())
+        (void)WebCore::Style::resolveForDocument(*preDoc);
 
     step("step 4b2-style: doc->updateStyleIfNeeded()");
     if (auto *preDoc = mainFrame->document())
