@@ -1,0 +1,175 @@
+--- a/binutils/bfd/xcofflink.c
++++ b/binutils/bfd/xcofflink.c
+@@ -4480,24 +4480,56 @@
+       return csect_entry;
+     }
+ 
+-  /* Create the csect and its symbol.  */
+-  csect = (*htab->params->add_stub_section) (".pr", section);
+-  if (!csect)
+-    {
+-      free(csect_name);
+-      return NULL;
+-    }
+-
+-  csect->alignment_power = 2;
+-  csect->gc_mark = 1;
+-  csect->reloc_count = 0;
+-
+-  /* We need to associate a VMA to this new csect.  Otherwise,
+-     our "in range" algorithm won't find it for the next stub.
+-     And as we will be adding this stub section just after the
+-     SECTION, we know its address.  */
+-  csect->output_offset = BFD_ALIGN (section->output_offset + section->size,
+-				    4);
++  /* Create the csect and its symbol.  When .text exceeds the +-32 MB
++     PowerPC branch range (up to 64 MB), anchor the stub csect near the
++     midpoint of .text so a 4-byte PC-relative branch trampoline reaches
++     every caller and every callee without descriptors or TOC entries.  */
++  {
++    asection *anchor = section;
++    asection *osec = section->output_section;
++    if (osec != NULL && osec->size > (1u << 25))
++      {
++	bfd_vma target_off = osec->size / 2;
++	bfd_vma best_dist = (bfd_vma) -1;
++	bfd *ibfd;
++	for (ibfd = info->input_bfds; ibfd != NULL; ibfd = ibfd->link.next)
++	  {
++	    asection *s;
++	    if (ibfd == htab->params->stub_bfd
++		|| bfd_get_flavour (ibfd) != bfd_target_xcoff_flavour)
++	      continue;
++	    for (s = ibfd->sections; s != NULL; s = s->next)
++	      {
++		if (s->output_section == osec
++		    && (s->flags & SEC_CODE) != 0
++		    && (s->flags & SEC_EXCLUDE) == 0
++		    && s->size > 0
++		    && s->gc_mark != 0)
++		  {
++		    bfd_vma off = s->output_offset;
++		    bfd_vma dist = off > target_off ? off - target_off : target_off - off;
++		    if (dist < best_dist)
++		      {
++			best_dist = dist;
++			anchor = s;
++		      }
++		  }
++	      }
++	  }
++      }
++    csect = (*htab->params->add_stub_section) (".pr", anchor);
++    if (!csect)
++      {
++	free(csect_name);
++	return NULL;
++      }
++
++    csect->alignment_power = 2;
++    csect->gc_mark = 1;
++    csect->reloc_count = 0;
++
++    csect->output_offset = BFD_ALIGN (anchor->output_offset + anchor->size, 4);
++  }
+ 
+   if (!_bfd_generic_link_add_one_symbol (info, htab->params->stub_bfd,
+ 					 csect_name, BSF_GLOBAL, csect, 0,
+@@ -4614,18 +4646,17 @@
+       if (offset + max_offset < 2 * max_offset)
+ 	return xcoff_stub_none;
+ 
+-      /* A stub is needed.  Now, check that we can make one.  */
++      /* A stub is needed.  Emit a 4-byte PC-relative midpoint branch
++	 trampoline for any defined code symbol (including descriptor-less
++	 libgcc helpers like ._savegpr_* / ._restgpr_* and XMC_GL thunks).  */
+       if (h != NULL
+-	  && h->descriptor != NULL)
+-	{
+-	  /* Not sure how to handle this case. For now, skip it. */
++	  && (h->root.type == bfd_link_hash_defined
++	      || h->root.type == bfd_link_hash_defweak))
++	{
+ 	  if (bfd_is_abs_section (h->root.u.def.section))
+ 	    return xcoff_stub_none;
+ 
+-	  if (h->smclas == XMC_GL)
+-	    return xcoff_stub_shared_call;
+-	  else
+-	    return xcoff_stub_indirect_call;
++	  return xcoff_stub_indirect_call;
+ 	}
+       break;
+     }
+@@ -4660,9 +4691,9 @@
+       return NULL;
+ 
+     case xcoff_stub_indirect_call:
+-      stub_csect->reloc_count++;
+-      stub_csect->size += bfd_xcoff_stub_indirect_call_size (info->output_bfd);
+-	break;
++      /* 4-byte PC-relative PowerPC branch trampoline (b target): no reloc, no TOC.  */
++      stub_csect->size += 4;
++      break;
+ 
+     case xcoff_stub_shared_call:
+       stub_csect->reloc_count++;
+@@ -4679,10 +4710,10 @@
+   hstub->htarget = htarget;
+   hstub->stub_offset = stub_offset;
+ 
+-  /* For indirect call or shared call, the relocations are against
+-     the target descriptor.  Its toc entry will be used.  */
+-  if (stub_type == xcoff_stub_indirect_call
+-      || stub_type == xcoff_stub_shared_call)
++  /* Shared calls use the target descriptor and TOC entry; indirect_call
++     uses a direct 4-byte PC-relative branch trampoline so htarget stays
++     the target code symbol itself.  */
++  if (stub_type == xcoff_stub_shared_call)
+     {
+       struct xcoff_link_hash_entry *hds = htarget->descriptor;
+       asection *hds_section = hds->root.u.def.section;
+@@ -4775,14 +4806,26 @@
+   switch (hstub->stub_type)
+     {
+     case xcoff_stub_indirect_call:
+-      BFD_ASSERT (hstub->htarget->toc_section != NULL);
+-      /* The first instruction in the stub code needs to be
+-	 cooked to hold the correct offset in the toc.  It will
+-	 be filled by xcoff_stub_create_relocations.  */
+-      for (i = 0; i < bfd_xcoff_stub_indirect_call_size(output_bfd) / 4; i++)
++      {
++	bfd_vma stub_vma = (hstub->hcsect->root.u.def.section->output_section->vma
++			    + hstub->hcsect->root.u.def.section->output_offset
++			    + hstub->stub_offset);
++	bfd_vma dest_vma = (hstub->htarget->root.u.def.value
++			    + hstub->htarget->root.u.def.section->output_section->vma
++			    + hstub->htarget->root.u.def.section->output_offset);
++	bfd_signed_vma delta = (bfd_signed_vma) (dest_vma - stub_vma);
++	if (delta < -((bfd_signed_vma) 1 << 25) || delta >= ((bfd_signed_vma) 1 << 25))
++	  {
++	    _bfd_error_handler (_("Midpoint branch trampoline out of range for %s (delta=%ld)"),
++				hstub->htarget->root.root.string, (long) delta);
++	    bfd_set_error (bfd_error_file_too_big);
++	    return false;
++	  }
++	/* PowerPC PC-relative unconditional branch: b dest_vma (AA=0, LK=0).  */
+ 	bfd_put_32 (stub_bfd,
+-		    (bfd_vma) bfd_xcoff_stub_indirect_call_code(output_bfd, i),
+-		    &p[4 * i]);
++		    (bfd_vma) (0x48000000u | ((bfd_vma) delta & 0x03fffffcu)),
++		    p);
++      }
+       break;
+ 
+     case xcoff_stub_shared_call:
+@@ -5046,6 +5089,9 @@
+   asection *sec, *osec;
+   bfd_vma off;
+   bfd_byte *p;
++
++  if (hstub->stub_type == xcoff_stub_indirect_call)
++    return true;
+ 
+   htarget = hstub->htarget;
+   sec = hstub->hcsect->root.u.def.section;

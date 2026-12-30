@@ -455,12 +455,30 @@ jobs:
           key: webcore-ccache-${{ runner.os }}-${{ github.sha }}-${{ github.run_id }}
           restore-keys: |
             webcore-ccache-${{ runner.os }}-
+      - name: Restore patched Retro68 ld cache (midpoint branch trampolines)
+        id: patched_ld_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.local/opt/retro68-ld-patched
+          key: retro68-ld-patched-${{ runner.os }}-${{ hashFiles('tools/build-patched-ld.sh', 'patches/retro68/**') }}
       - name: Install build & generator dependencies
         run: |
           SUDO=""
           if command -v sudo >/dev/null 2>&1 && [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
           $SUDO apt-get update -q
           $SUDO apt-get install -y -q $RETRO68_DEPS ccache gperf gdb curl xz-utils patch python3 perl
+      - name: Build & install patched Retro68 ld (midpoint branch trampolines)
+        run: |
+          chmod +x tools/*.sh
+          tools/build-patched-ld.sh
+          cp ~/.local/opt/retro68-ld-patched/ld ~/.local/opt/retro68/powerpc-apple-macos/bin/ld
+          cp ~/.local/opt/retro68-ld-patched/ld ~/.local/opt/retro68/bin/powerpc-apple-macos-ld
+      - name: Save patched Retro68 ld cache
+        if: steps.patched_ld_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.local/opt/retro68-ld-patched
+          key: retro68-ld-patched-${{ runner.os }}-${{ hashFiles('tools/build-patched-ld.sh', 'patches/retro68/**') }}
       - name: Fetch & patch WebKitGTK 2.44.4
         run: |
           chmod +x tools/*.sh tools/*.py toolchain/*.sh build.sh
