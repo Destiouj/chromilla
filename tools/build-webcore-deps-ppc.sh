@@ -348,7 +348,24 @@ if [ ! -f "$prefix/lib/libsqlite3.a" ]; then
     unzip -q "$work/src/sqlite-amalgamation-3460000.zip" -d "$work/build"
     (
         cd "$work/build/sqlite-amalgamation-3460000"
-        "$CC_PPC" $BASE_CFLAGS -c sqlite3.c -o sqlite3.o \
+        cat > config.h <<'SQLCFG'
+#define HAVE_STDINT_H 1
+#define HAVE_INTTYPES_H 1
+#define HAVE_UNISTD_H 1
+#define HAVE_GMTIME_R 1
+#define HAVE_LOCALTIME_R 1
+#define HAVE_USLEEP 1
+#define HAVE_FCHOWN 0
+#define HAVE_READLINK 0
+#define HAVE_LSTAT 0
+#define HAVE_UTIME 0
+#define HAVE_NANOSLEEP 0
+#define HAVE_FDATASYNC 0
+#define HAVE_POSIX_FALLOCATE 0
+SQLCFG
+        "$CC_PPC" $BASE_CFLAGS -I. -c sqlite3.c -o sqlite3.o \
+            -D_HAVE_SQLITE_CONFIG_H=1 \
+            -DSQLITE_OS_UNIX=1 \
             -DSQLITE_THREADSAFE=0 \
             -DSQLITE_OMIT_LOAD_EXTENSION=1 \
             -DSQLITE_OMIT_WAL=1 \
@@ -356,13 +373,6 @@ if [ ! -f "$prefix/lib/libsqlite3.a" ]; then
             -DSQLITE_DEFAULT_MEMSTATUS=0 \
             -DSQLITE_DISABLE_LFS=1 \
             -DSQLITE_ENABLE_LOCKING_STYLE=0 \
-            -DHAVE_FDATASYNC=0 \
-            -DHAVE_POSIX_FALLOCATE=0 \
-            -DHAVE_READLINK=0 \
-            -DHAVE_LSTAT=0 \
-            -DHAVE_UTIME=0 \
-            -DHAVE_USLEEP=1 \
-            -DHAVE_FCHOWN=0 \
             -DSQLITE_NO_SYNC=1
         "$AR_PPC" rcs "$prefix/lib/libsqlite3.a" sqlite3.o
         "$RANLIB_PPC" "$prefix/lib/libsqlite3.a"
