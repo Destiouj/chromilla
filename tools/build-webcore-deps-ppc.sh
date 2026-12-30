@@ -351,8 +351,19 @@ if [ ! -f "$prefix/lib/libsqlite3.a" ]; then
         "$CC_PPC" $BASE_CFLAGS -c sqlite3.c -o sqlite3.o \
             -DSQLITE_THREADSAFE=0 \
             -DSQLITE_OMIT_LOAD_EXTENSION=1 \
+            -DSQLITE_OMIT_WAL=1 \
             -DSQLITE_TEMP_STORE=3 \
-            -DSQLITE_DEFAULT_MEMSTATUS=0
+            -DSQLITE_DEFAULT_MEMSTATUS=0 \
+            -DSQLITE_DISABLE_LFS=1 \
+            -DSQLITE_ENABLE_LOCKING_STYLE=0 \
+            -DHAVE_FDATASYNC=0 \
+            -DHAVE_POSIX_FALLOCATE=0 \
+            -DHAVE_READLINK=0 \
+            -DHAVE_LSTAT=0 \
+            -DHAVE_UTIME=0 \
+            -DHAVE_USLEEP=1 \
+            -DHAVE_FCHOWN=0 \
+            -DSQLITE_NO_SYNC=1
         "$AR_PPC" rcs "$prefix/lib/libsqlite3.a" sqlite3.o
         "$RANLIB_PPC" "$prefix/lib/libsqlite3.a"
         cp -f sqlite3.h sqlite3ext.h "$prefix/include/"
