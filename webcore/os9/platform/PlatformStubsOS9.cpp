@@ -1,6 +1,26 @@
 /* Classic Mac OS 9 WebCore/WTF platform stubs for all 83 symbols required
  * when linking WebCore + PAL + JavaScriptCore + WTF into a Mac OS 9 PEF app. */
 #include "config.h"
+#include <wtf/SaturatedArithmetic.h>
+
+namespace WTF {
+
+/* 32-bit Retro68 newlib has int32_t == long != int; define explicit <int>
+ * specializations BEFORE any WebCore header instantiates them. */
+template<>
+std::enable_if_t<std::is_integral_v<int> && std::is_signed_v<int>, int>
+saturatedSum<int>(int a, int b)
+{
+    return static_cast<int>(saturatedSum<int32_t>(static_cast<int32_t>(a), static_cast<int32_t>(b)));
+}
+
+template<>
+int saturatedDifference<int>(int a, int b)
+{
+    return static_cast<int>(saturatedDifference<int32_t>(static_cast<int32_t>(a), static_cast<int32_t>(b)));
+}
+
+} // namespace WTF
 
 #include "CertificateInfo.h"
 #include "Color.h"
@@ -34,28 +54,12 @@
 #include <wtf/CPUTime.h>
 #include <wtf/CompletionHandler.h>
 #include <wtf/NeverDestroyed.h>
-#include <wtf/SaturatedArithmetic.h>
 #include <wtf/persistence/PersistentDecoder.h>
 #include <wtf/persistence/PersistentEncoder.h>
 
 #include <cstring>
 
 namespace WTF {
-
-/* 32-bit Retro68 newlib has int32_t == long != int; provide explicit <int>
- * specializations forwarding to the <int32_t> implementations. */
-template<>
-std::enable_if_t<std::is_integral_v<int> && std::is_signed_v<int>, int>
-saturatedSum<int>(int a, int b)
-{
-    return static_cast<int>(saturatedSum<int32_t>(static_cast<int32_t>(a), static_cast<int32_t>(b)));
-}
-
-template<>
-int saturatedDifference<int>(int a, int b)
-{
-    return static_cast<int>(saturatedDifference<int32_t>(static_cast<int32_t>(a), static_cast<int32_t>(b)));
-}
 
 double CPUTime::percentageCPUUsageSince(const CPUTime& earlier) const
 {
@@ -89,9 +93,13 @@ namespace WebCore {
 
 /* --- SystemFontDatabase --- */
 
+class SystemFontDatabaseOS9 final : public SystemFontDatabase {
+    friend NeverDestroyed<SystemFontDatabaseOS9>;
+};
+
 SystemFontDatabase& SystemFontDatabase::singleton()
 {
-    static NeverDestroyed<SystemFontDatabase> db;
+    static NeverDestroyed<SystemFontDatabaseOS9> db;
     return db;
 }
 
@@ -128,8 +136,8 @@ Ref<GraphicsLayer> GraphicsLayer::create(GraphicsLayerFactory*, GraphicsLayerCli
 
 RefPtr<SharedMemory> SharedMemory::allocate(size_t size)
 {
-    void* mem = tryFastMalloc(size);
-    if (!mem)
+    void* mem = nullptr;
+    if (!tryFastMalloc(size).getValue(mem) || !mem)
         return nullptr;
     auto shm = adoptRef(*new SharedMemory);
     shm->m_size = size;
@@ -207,7 +215,7 @@ void Pasteboard::write(const PasteboardURL& url) { os9ClipboardText() = url.url.
 void Pasteboard::writeTrustworthyWebURLsPboardType(const PasteboardURL&) { }
 void Pasteboard::write(const PasteboardImage&) { }
 void Pasteboard::write(const PasteboardBuffer&) { }
-void Pasteboard::write(const PasteboardWebContent& content) { os9ClipboardText() = content.text; }
+void Pasteboard::write(const PasteboardWebContent&) { }
 void Pasteboard::writeCustomData(const Vector<PasteboardCustomData>&) { }
 Pasteboard::FileContentState Pasteboard::fileContentState() { return FileContentState::NoFileOrImageData; }
 bool Pasteboard::canSmartReplace() { return false; }
