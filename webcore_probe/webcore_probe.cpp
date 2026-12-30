@@ -24,6 +24,8 @@
 
 #include <Multiverse.h>
 
+extern "C" void os9_wtf_set_trace_handler(void (*handler)(const char *msg));
+
 namespace {
 
 constexpr uint16_t kHttpPort = 8080;
@@ -142,6 +144,16 @@ void ui_step_cb(const char *step, void *ctx)
 
 void ui_serve_loop(ProbeUI &ui);
 
+void on_wtf_trace(const char *msg)
+{
+    if (!g_probe_ui || !msg || !os9_is_main_thread())
+        return;
+    ui_line(*g_probe_ui, std::string("  [trace] ") + msg);
+    ui_commit_log(*g_probe_ui);
+    if (g_probe_ui->http)
+        os9_http_log_poll(g_probe_ui->http);
+}
+
 void on_wtf_crash(const char *msg)
 {
     if (!g_probe_ui)
@@ -240,6 +252,10 @@ bool load_icu_data_into_tempmem(std::string &detail)
 
 int main()
 {
+    SetApplLimit(GetApplLimit() - 1024 * 1024);
+    MaxApplZone();
+    os9_refresh_main_stack_bounds();
+
     InitGraf(&qd.thePort);
     InitFonts();
     InitWindows();
@@ -251,6 +267,7 @@ int main()
     ProbeUI ui;
     g_probe_ui = &ui;
     os9_wtf_set_crash_handler(on_wtf_crash);
+    os9_wtf_set_trace_handler(on_wtf_trace);
     ui.log = std::fopen("WebCoreProbe.log", "w");
     ui.http = os9_http_log_start(kHttpPort);
 
@@ -261,11 +278,29 @@ int main()
     if (ui.win)
         SetPort(ui.win);
 
+    if (ui.http) {
+        unsigned long t0 = static_cast<unsigned long>(TickCount());
+        while (os9_http_log_ready(ui.http) == 0 &&
+               (static_cast<unsigned long>(TickCount()) - t0) < 90u) {
+            os9_http_log_poll(ui.http);
+            EventRecord ev;
+            if (WaitNextEvent(everyEvent, &ev, 1, nullptr) && ev.what == updateEvt) {
+                WindowPtr w = reinterpret_cast<WindowPtr>(ev.message);
+                BeginUpdate(w);
+                if (w == ui.win) ui_redraw(ui);
+                EndUpdate(w);
+            }
+        }
+    }
+
     char buf[192];
     ui_line(ui, "Chromilla Stage 3B: WebCoreProbe (WebKit 2.44.4 HTML5/CSS3/JS -> Cairo)");
-    std::snprintf(buf, sizeof(buf), "Mac OS 9 PPC32 BE | TempMem free: %lu KB",
-                  static_cast<unsigned long>(os9_free_temp_mem() / 1024));
+    std::snprintf(buf, sizeof(buf), "App heap: %ld KB | TempMem: %lu KB | Stack: %ld KB",
+                  static_cast<long>(FreeMem() / 1024),
+                  static_cast<unsigned long>(os9_free_temp_mem() / 1024),
+                  static_cast<long>(StackSpace() / 1024));
     ui_line(ui, buf);
+    ui_commit_log(ui);
 
     ui_step_cb("step 1: loading icudt74b.dat into TempMem", &ui);
     std::string detail;
@@ -280,19 +315,25 @@ int main()
     ui_check(ui, "quickdraw-gworld-32bit", gw_ok, buf);
 
     if (icu_ok && gw_ok) {
+        const int stride = kCanvasW * 4;
+        std::vector<uint8_t> canvas(static_cast<size_t>(stride * kCanvasH), 0xFF);
+        std::vector<WcProbeCheck> checks;
+        wc_probe_run(kCanvasW, kCanvasH, canvas.data(), stride, checks, ui_step_cb, &ui);
+
         PixMapHandle pm = GetGWorldPixMap(ui.gworld);
         if (LockPixels(pm)) {
             uint8_t *dstBase = reinterpret_cast<uint8_t *>(GetPixBaseAddr(pm));
             int dstStride = ((*pm)->rowBytes) & 0x3FFF;
-            std::memset(dstBase, 0xFF, static_cast<size_t>(dstStride * kCanvasH));
-
-            std::vector<WcProbeCheck> checks;
-            wc_probe_run(kCanvasW, kCanvasH, dstBase, dstStride, checks, ui_step_cb, &ui);
+            for (int y = 0; y < kCanvasH; ++y) {
+                std::memcpy(dstBase + y * dstStride,
+                            canvas.data() + static_cast<size_t>(y * stride),
+                            static_cast<size_t>(stride));
+            }
             UnlockPixels(pm);
-
-            for (const auto &c : checks)
-                ui_check(ui, c.name.c_str(), c.ok, c.detail);
         }
+
+        for (const auto &c : checks)
+            ui_check(ui, c.name.c_str(), c.ok, c.detail);
     }
 
     char ip_str[32] = "0.0.0.0";

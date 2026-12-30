@@ -34,6 +34,7 @@
 #include "SubresourceLoader.h"
 
 #include <JavaScriptCore/InitializeThreading.h>
+#include <JavaScriptCore/Options.h>
 #include <pal/SessionID.h>
 #include <wtf/CompletionHandler.h>
 #include <wtf/MainThread.h>
@@ -298,9 +299,11 @@ bool wc_probe_run(
         checks_out.push_back({ name, ok, detail });
     };
 
-    step("step 2a: WTF::initialize + MainThread + JSC::initialize");
+    step("step 2a: WTF::initialize + MainThread + JSC (sync GC) init");
     WTF::initialize();
     WTF::initializeMainThread();
+    JSC::Options::initialize();
+    JSC::Options::setOptions("useConcurrentGC=false numberOfGCMarkers=1 useParallelMarkingConstraintSolver=false collectContinuously=false");
     JSC::initialize();
 
     step("step 2b: WebCore::ProcessWarming::initializeNames() + PlatformStrategies");
@@ -341,11 +344,13 @@ bool wc_probe_run(
         return false;
     }
 
-    step("step 4b: DocumentWriter begin/addData/end (HTML5 + inline JS)");
+    step("step 4b1: DocumentWriter::begin");
     docLoader->writer().setMIMEType("text/html"_s);
     docLoader->writer().setEncoding("utf-8"_s, WebCore::DocumentWriter::IsEncodingUserChosen::Yes);
     docLoader->writer().begin(WTF::URL({ }, "https://chromilla.macos9.local/"_s));
+    step("step 4b2: DocumentWriter::addData (HTML5 + CSS3 + inline JS)");
     docLoader->writer().addData(WebCore::SharedBuffer::create(kDemoHTML, std::strlen(kDemoHTML)));
+    step("step 4b3: DocumentWriter::end");
     docLoader->writer().end();
 
     auto *doc = mainFrame->document();
