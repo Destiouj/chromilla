@@ -22,6 +22,7 @@
 #include "LocalFrame.h"
 #include "LocalFrameView.h"
 #include "MediaStrategy.h"
+#include "NodeTraversal.h"
 #include "Page.h"
 #include "PageConfiguration.h"
 #include "PlatformStrategies.h"
@@ -36,7 +37,10 @@
 #include "Settings.h"
 #include "SharedBuffer.h"
 #include "StyleResolveForDocument.h"
+#include "StyleResolver.h"
 #include "StyleScope.h"
+#include "StyleTreeResolver.h"
+#include "StyleUpdate.h"
 #include "SubresourceLoader.h"
 #include "UserAgentStyle.h"
 
@@ -393,8 +397,32 @@ bool wc_probe_run(
         (void)preDoc->styleScope().resolver();
 
     step("step 4b2-docstyle: Style::resolveForDocument(*doc)");
-    if (auto *preDoc = mainFrame->document())
-        (void)WebCore::Style::resolveForDocument(*preDoc);
+    if (auto *preDoc = mainFrame->document()) {
+        auto docStyle = WebCore::Style::resolveForDocument(*preDoc);
+        auto &resolver = preDoc->styleScope().resolver();
+        WebCore::Style::ResolutionContext ctx { &docStyle, &docStyle, &docStyle, nullptr, false };
+        for (WebCore::Node *n = preDoc->documentElement(); n; n = WebCore::NodeTraversal::next(*n)) {
+            if (auto *el = dynamicDowncast<WebCore::Element>(n)) {
+                char ebuf[96];
+                std::snprintf(ebuf, sizeof(ebuf), "step 4b2-el: <%s#%s>",
+                              el->localName().string().utf8().data(),
+                              el->getIdAttribute().string().utf8().data());
+                step(ebuf);
+                (void)resolver.styleForElement(*el, ctx);
+            }
+        }
+        step("step 4b2-el: ALL elements styleForElement OK -> test TreeResolver");
+        {
+            WebCore::Style::TreeResolver tr(*preDoc);
+            auto upd = tr.resolve();
+            char tbuf[96];
+            std::snprintf(tbuf, sizeof(tbuf), "step 4b2-tree OK: size=%zu unresolvedQC=%d",
+                          upd ? upd->size() : 0, tr.hasUnresolvedQueryContainers() ? 1 : 0);
+            step(tbuf);
+        }
+        if (auto *de = preDoc->documentElement())
+            de->invalidateStyleForSubtree();
+    }
 
     step("step 4b2-style: doc->updateStyleIfNeeded()");
     if (auto *preDoc = mainFrame->document())
