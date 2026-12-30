@@ -460,7 +460,7 @@ jobs:
           SUDO=""
           if command -v sudo >/dev/null 2>&1 && [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
           $SUDO apt-get update -q
-          $SUDO apt-get install -y -q $RETRO68_DEPS ccache gperf curl xz-utils patch python3 perl
+          $SUDO apt-get install -y -q $RETRO68_DEPS ccache gperf gdb curl xz-utils patch python3 perl
       - name: Fetch & patch WebKitGTK 2.44.4
         run: |
           chmod +x tools/*.sh tools/*.py toolchain/*.sh build.sh
@@ -472,7 +472,23 @@ jobs:
           export ICU_PPC="$HOME/.local/opt/icu-ppc"
           export WEBCORE_DEPS_PPC="$HOME/.local/opt/webcore-deps-ppc"
           mkdir -p "$CCACHE_DIR"
-          ./build.sh webcore-probe -- -k 0
+          ulimit -s unlimited || ulimit -s 262144 || true
+          ulimit -s
+          if ! ./build.sh webcore-probe -- -k 0; then
+            echo "=== Link failed; checking sizes & capturing ld backtrace ==="
+            ls -lh build/ppc-webcore/webcore/libWebCore.a build/ppc-webcore/jsc/libJavaScriptCore.a build/ppc-webcore/pal/libPAL.a build/ppc-webcore/wtf/libWTF.a || true
+            ninja -C build/ppc-webcore -n -v webcore_probe/WebCoreProbe.xcoff || true
+            LD_CMD=$(ninja -C build/ppc-webcore -n -v webcore_probe/WebCoreProbe.xcoff | grep powerpc-apple-macos-g++ | tail -n 1 | sed 's/^\[[^]]*\] //')
+            if [ -n "$LD_CMD" ]; then
+              (cd build/ppc-webcore && eval "$LD_CMD -Wl,-v -v" 2>&1 | tail -n 40) || true
+              LD_BIN="$RETRO68/powerpc-apple-macos/bin/ld"
+              LD_ARGS=$(cd build/ppc-webcore && eval "$LD_CMD -###" 2>&1 | grep collect2 | tail -n 1 | sed 's/^.*collect2" //')
+              echo "=== gdb ld backtrace ==="
+              (cd build/ppc-webcore && eval "gdb -batch -ex 'set pagination off' -ex run -ex 'bt 30' -ex 'info reg' --args $LD_BIN $LD_ARGS" 2>&1 | tail -n 80) || true
+            fi
+            ccache -s
+            exit 1
+          fi
           ccache -s
       - name: Save WebCore ccache (always, even on partial compile)
         if: always()
