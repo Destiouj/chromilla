@@ -77,6 +77,15 @@
  }
 --- a/Source/WebCore/accessibility/AXCoreObject.h
 +++ b/Source/WebCore/accessibility/AXCoreObject.h
+@@ -65,7 +65,7 @@
+ }
+ typedef WebCore::AccessibilityObjectAtspi AccessibilityObjectWrapper;
+ 
+-#elif PLATFORM(PLAYSTATION)
++#elif PLATFORM(PLAYSTATION) || OS(MACOS9)
+ class AccessibilityObjectWrapper : public RefCounted<AccessibilityObjectWrapper> { };
+ #else
+ class AccessibilityObjectWrapper;
 @@ -1440,7 +1440,7 @@ private:
      RetainPtr<WebAccessibilityObjectWrapper> m_wrapper;
  #elif PLATFORM(WIN)
@@ -167,6 +176,17 @@
  namespace WebCore {
  
  class CSSQuadValue : public CSSValue {
+--- a/Source/WebCore/css/CSSValue.h
++++ b/Source/WebCore/css/CSSValue.h
+@@ -187,5 +187,8 @@ public:
+     Ref<CSSValue> protectedFirst() const; // CSSValuePair
+     inline const CSSValue& second() const; // CSSValuePair
+     Ref<CSSValue> protectedSecond() const; // CSSValuePair
++#ifdef quad
++#undef quad
++#endif
+     inline const Quad& quad() const; // CSSValueQuad
+     inline const Rect& rect() const; // CSSSValueRect
 --- a/Source/WebCore/css/typedom/numeric/CSSNumericType.h
 +++ b/Source/WebCore/css/typedom/numeric/CSSNumericType.h
 @@ -38,7 +38,7 @@ enum class CSSUnitType : uint8_t;
@@ -259,6 +279,58 @@
  
  enum class ThrottlingReason : uint8_t {
      VisuallyIdle                    = 1 << 0,
+--- a/Source/WebCore/platform/HostWindow.h
++++ b/Source/WebCore/platform/HostWindow.h
+@@ -36,7 +36,7 @@ namespace WebCore {
+ 
+ class Cursor;
+ 
+-using FramesPerSecond = unsigned;
++using FramesPerSecond = uint32_t;
+ 
+ class HostWindow : public GraphicsClient {
+     WTF_MAKE_NONCOPYABLE(HostWindow); WTF_MAKE_FAST_ALLOCATED;
+--- a/Source/WebCore/page/scrolling/ScrollingCoordinator.h
++++ b/Source/WebCore/page/scrolling/ScrollingCoordinator.h
+@@ -60,7 +60,7 @@ class ViewportConstraints;
+ 
+ struct KeyboardScroll;
+ 
+-using FramesPerSecond = unsigned;
++using FramesPerSecond = uint32_t;
+ using PlatformDisplayID = uint32_t;
+ 
+ class ScrollingCoordinator : public ThreadSafeRefCountedAndCanMakeThreadSafeWeakPtr<ScrollingCoordinator> {
+--- a/Source/WebCore/page/scrolling/ScrollingTree.h
++++ b/Source/WebCore/page/scrolling/ScrollingTree.h
+@@ -55,6 +55,6 @@ class ScrollingTreeScrollingNode;
+ enum class EventListenerRegionType : uint8_t;
+ 
+-using FramesPerSecond = unsigned;
++using FramesPerSecond = uint32_t;
+ using PlatformDisplayID = uint32_t;
+ 
+ enum class EventTargeting : uint8_t { NodeOnly, Propagate };
+--- a/Source/WebCore/platform/network/DNSResolveQueue.cpp
++++ b/Source/WebCore/platform/network/DNSResolveQueue.cpp
+@@ -58,6 +58,17 @@ static const int gMaxRequestsToQueue = 64;
+ // If there were queued names that couldn't be sent simultaneously, check the state of resolvers after this delay.
+ static const Seconds resolvingRetryDelay { 100_ms };
+ 
++#if OS(MACOS9)
++class DNSResolveQueueOS9 final : public DNSResolveQueue {
++public:
++    void resolve(const String&, uint64_t, DNSCompletionHandler&& handler) final { handler(makeUnexpected(DNSError::CannotResolve)); }
++    void stopResolve(uint64_t) final { }
++    void updateIsUsingProxy() final { m_isUsingProxy = false; }
++    void platformResolve(const String&) final { decrementRequestCount(); }
++};
++using DNSResolveQueuePlatform = DNSResolveQueueOS9;
++#endif
++
+ DNSResolveQueue& DNSResolveQueue::singleton()
+ {
+     static NeverDestroyed<DNSResolveQueuePlatform> queue;
 --- a/Source/WebCore/platform/graphics/FontPlatformData.h
 +++ b/Source/WebCore/platform/graphics/FontPlatformData.h
 @@ -44,8 +44,10 @@
