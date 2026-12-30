@@ -205,7 +205,33 @@
      template<typename T, typename PropertyNameType>
 --- a/Source/JavaScriptCore/runtime/JSCJSValueInlines.h
 +++ b/Source/JavaScriptCore/runtime/JSCJSValueInlines.h
-@@ -1128,6 +1128,18 @@
+@@ -213,17 +213,25 @@
+     if (static_cast<int32_t>(i) != i) {
+         *this = JSValue(EncodeAsDouble, static_cast<double>(i));
+         return;
+     }
++#if OS(MACOS9)
++    *this = JSValue(static_cast<int>(i));
++#else
+     *this = JSValue(static_cast<int32_t>(i));
++#endif
+ }
+ 
+ inline JSValue::JSValue(unsigned long i)
+ {
+     if (static_cast<uint32_t>(i) != i) {
+         *this = JSValue(EncodeAsDouble, static_cast<double>(i));
+         return;
+     }
++#if OS(MACOS9)
++    *this = JSValue(static_cast<unsigned>(i));
++#else
+     *this = JSValue(static_cast<uint32_t>(i));
++#endif
+ }
+ 
+ inline JSValue::JSValue(long long i)
+@@ -1128,6 +1136,18 @@
      RELEASE_AND_RETURN(scope, slot.getValue(globalObject, propertyName));
  }
  
