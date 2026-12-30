@@ -68,7 +68,7 @@ if(TARGET WebCore AND TARGET JavaScriptCore AND TARGET PAL AND TARGET WTF)
         "${ICU_PPC_ROOT}/include"
         "${CMAKE_SOURCE_DIR}/compat/os9/include"
     )
-    target_link_options(WebCoreProbe PRIVATE -Wl,-bdelcsect)
+    target_link_options(WebCoreProbe PRIVATE -Wl,-bgc)
     target_link_libraries(WebCoreProbe PRIVATE
         webcore_probe_render
         -Wl,--start-group
