@@ -516,7 +516,7 @@ jobs:
           fi
           echo "=== Verify weak XTY_CM .bss TOC pointers in WebCoreProbe.xcoff ==="
           python3 - <<'PY'
-          import re, struct, subprocess
+          import struct, subprocess
           xcoff = "build/ppc-webcore/webcore_probe/WebCoreProbe.xcoff"
           nm = subprocess.check_output(["/home/runner/.local/opt/retro68/bin/powerpc-apple-macos-nm", "-n", xcoff], text=True, errors="replace")
           syms = {}
@@ -529,29 +529,30 @@ jobs:
           scount_name = "_ZN7WebCore9GlyphPage7s_countE"
           for n in (guard_name, key_name, scount_name):
               print(f"  nm {n} = 0x{syms[n][0]:08x} ({syms[n][1]})")
-          dis = subprocess.check_output(["/home/runner/.local/opt/retro68/bin/powerpc-apple-macos-objdump", "-d", "--disassemble=._ZN7WebCore22FontDataCacheKeyTraits10emptyValueEv", xcoff], text=True)
-          m_toc = re.search(r"lwz\s+r30,(-?\d+)\(r2\)", dis)
-          m_grd = re.search(r"lwz\s+r31,(-?\d+)\(r30\)", dis)
-          m_key = re.search(r"lwz\s+r29,(-?\d+)\(r30\)", dis)
-          assert m_toc and m_grd and m_key, dis
           data = open(xcoff, "rb").read()
           f_magic, f_nscns, _, _, _, f_opthdr, _ = struct.unpack_from(">HHIIIHH", data, 0)
-          o_toc = struct.unpack_from(">I", data, 20 + 28)[0]
           secs = {}
           off = 20 + f_opthdr
           for _ in range(f_nscns):
               name, _, vaddr, size, scnptr, *_ = struct.unpack_from(">8sIIIIIIHHI", data, off)
               secs[name.rstrip(b"\0").decode("latin1")] = (vaddr, size, scnptr)
               off += 40
-          dv, _, dp = secs[".data"]
-          r30 = struct.unpack_from(">I", data, dp + (o_toc + int(m_toc.group(1)) - dv))[0]
-          guard_ptr = struct.unpack_from(">I", data, dp + (r30 + int(m_grd.group(1)) - dv))[0]
-          key_ptr = struct.unpack_from(">I", data, dp + (r30 + int(m_key.group(1)) - dv))[0]
-          print(f"  TOC guard_ptr = 0x{guard_ptr:08x} (expected 0x{syms[guard_name][0]:08x})")
-          print(f"  TOC key_ptr   = 0x{key_ptr:08x} (expected 0x{syms[key_name][0]:08x})")
-          assert guard_ptr == syms[guard_name][0], f"guard TOC mismatch: 0x{guard_ptr:x} != 0x{syms[guard_name][0]:x}"
-          assert key_ptr == syms[key_name][0], f"key TOC mismatch: 0x{key_ptr:x} != 0x{syms[key_name][0]:x}"
-          print("  PASS: weak XTY_CM .bss TOC pointers match exact symbol addresses!")
+          dv, ds, dp = secs[".data"]
+          lv, ls, lp = secs[".loader"]
+          _, l_nsyms, l_nreloc = struct.unpack_from(">III", data, lp)
+          rel_base = lp + 32 + l_nsyms * 24
+          bss_refs = {}
+          for i in range(l_nreloc):
+              l_vaddr, l_symndx, l_rtype, l_rsecnm = struct.unpack_from(">IiHH", data, rel_base + i * 12)
+              if l_symndx == 2 and l_rsecnm == 2 and dv <= l_vaddr < dv + ds:
+                  cur = struct.unpack_from(">I", data, dp + (l_vaddr - dv))[0]
+                  bss_refs[cur] = bss_refs.get(cur, 0) + 1
+          g_addr, k_addr, s_addr = syms[guard_name][0], syms[key_name][0], syms[scount_name][0]
+          print(f"  .bss reloc refs: guard(0x{g_addr:08x})={bss_refs.get(g_addr,0)}, key(0x{k_addr:08x})={bss_refs.get(k_addr,0)}, s_count(0x{s_addr:08x})={bss_refs.get(s_addr,0)}")
+          assert bss_refs.get(g_addr, 0) >= 1, f"Missing exact .bss reloc for guard 0x{g_addr:08x}"
+          assert bss_refs.get(k_addr, 0) >= 1, f"Missing exact .bss reloc for key 0x{k_addr:08x}"
+          assert bss_refs.get(s_addr, 0) >= 1, f"Missing exact .bss reloc for s_count 0x{s_addr:08x}"
+          print("  PASS: weak XTY_CM .bss relocations point to exact symbol addresses (not +sizeof)!")
           PY
           ccache -s
       - name: Save WebCore ccache (always, even on partial compile)
