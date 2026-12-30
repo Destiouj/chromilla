@@ -490,11 +490,9 @@ jobs:
             (cd build/ppc-webcore && eval "$CLEAN_CMD -###" 2> /tmp/ld_hash.txt) || true
             LD_ARGS=$(python3 -c 'import shlex; lines=open("/tmp/ld_hash.txt").read().splitlines(); m=[shlex.split(l.strip())[1:] for l in lines if "collect2" in l]; print(" ".join(shlex.quote(t) for t in (m[-1] if m else [])))')
             echo "=== gdb ld backtrace & variables ==="
-            (cd build/ppc-webcore && eval "gdb -batch -ex 'set pagination off' -ex run -ex 'bt 10' -ex 'p sec' -ex 'p *sec' -ex 'frame 1' -ex 'p hstub_csect->root.root.string' -ex 'p *hstub_csect' -ex 'frame 2' -ex 'p hsym->root.root.string' -ex 'p *hsym' -ex 'p *hsym->descriptor' --args $LD_BIN $LD_ARGS" 2>&1 | tail -n 120) || true
-            echo "=== Test with -bnogc ==="
-            (cd build/ppc-webcore && eval "$LD_BIN -bnogc $LD_ARGS" 2>&1 | tail -n 40) || true
-            echo "=== Test -ffunction-sections on Retro68 GCC ==="
-            echo 'void f1(void){} void f2(void){}' | "$RETRO68/bin/powerpc-apple-macos-g++" -x c -Os -mminimal-toc -ffunction-sections -fdata-sections -S -o - - 2>&1 | head -n 40 || true
+            (cd build/ppc-webcore && eval "gdb -batch -ex 'set pagination off' -ex run -ex 'bt 10' -ex 'p sec' -ex 'p *sec' -ex 'frame 1' -ex 'info locals' -ex 'info args' -ex 'frame 2' -ex 'info locals' --args $LD_BIN $LD_ARGS" 2>&1 | tail -n 120) || true
+            echo "=== Print total .pr size via ld --print-gc-sections / -Map ==="
+            (cd build/ppc-webcore && eval "gdb -batch -ex 'set pagination off' -ex 'b bfd_xcoff_size_stubs' -ex run -ex 'p info->output_bfd->sections->size' -ex 'p ((asection*)info->output_bfd->sections)->name' -ex 'p ((asection*)info->output_bfd->sections)->next->name' -ex 'p ((asection*)info->output_bfd->sections)->next->size' --args $LD_BIN $LD_ARGS" 2>&1 | tail -n 40) || true
             ccache -s
             exit 1
           fi
