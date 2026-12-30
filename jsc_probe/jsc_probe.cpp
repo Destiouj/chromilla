@@ -50,10 +50,6 @@ static ProbeUI *g_probe_ui = nullptr;
 void ui_redraw(ProbeUI &ui)
 {
     if (!ui.win) return;
-    if (ui.lines.size() > 31) {
-        ui_redraw(ui);
-        return;
-    }
     SetPort(ui.win);
     Rect bounds = ui.win->portRect;
     EraseRect(&bounds);
