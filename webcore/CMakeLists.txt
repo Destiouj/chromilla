@@ -659,6 +659,7 @@ if(TARGET PAL AND TARGET JavaScriptCore AND EXISTS "${WEBKIT_ROOT}/Source/WebCor
         "${CMAKE_CURRENT_SOURCE_DIR}/os9/fonts/GlyphPageTreeNodeOS9.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/os9/network/NetworkOS9.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/os9/platform/PlatformOS9.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/os9/platform/PlatformStubsOS9.cpp"
     )
 
     foreach(_src IN LISTS WEBCORE_UNIFIED_RAW)
