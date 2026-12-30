@@ -253,7 +253,6 @@ if [ ! -f "$prefix/lib/libpixman-1.a" ]; then
         -Darm-simd=disabled \
         -Dneon=disabled \
         -Da64-neon=disabled \
-        -Drvv=disabled \
         -Dmips-dspr2=disabled \
         -Dgnu-inline-asm=disabled
     ninja -C "$work/build/pixman-obj" -j"$jobs"
@@ -285,8 +284,7 @@ if [ ! -f "$prefix/lib/libcairo.a" ]; then
         -Dsymbol-lookup=disabled \
         -Dtests=disabled \
         -Dtee=disabled \
-        -Ddwrite=disabled \
-        -Dgtk_doc=false
+        -Ddwrite=disabled
     ninja -C "$work/build/cairo-obj" -j"$jobs"
     ninja -C "$work/build/cairo-obj" install
 fi
