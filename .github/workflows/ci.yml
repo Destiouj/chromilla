@@ -514,33 +514,50 @@ jobs:
             ccache -s
             exit 1
           fi
-          echo "=== Inspect .bss / emptyValue / GlyphPage::s_count in WebCoreProbe.xcoff ==="
-          "$RETRO68/bin/powerpc-apple-macos-objdump" -h build/ppc-webcore/webcore_probe/WebCoreProbe.xcoff || true
-          "$RETRO68/bin/powerpc-apple-macos-objdump" -d --disassemble='._ZN7WebCore22FontDataCacheKeyTraits10emptyValueEv' build/ppc-webcore/webcore_probe/WebCoreProbe.xcoff 2>&1 | head -n 80 || true
-          "$RETRO68/bin/powerpc-apple-macos-nm" -n -S build/ppc-webcore/webcore_probe/WebCoreProbe.xcoff 2>/dev/null | grep -E '10emptyValueEv|GlyphPage7s_count' | head -n 40 || true
+          echo "=== Inspect TOC + .loader relocs for emptyValue()::key & GlyphPage::s_count ==="
+          "$RETRO68/bin/powerpc-apple-macos-objdump" -d --disassemble='._ZN7WebCore9GlyphPage6createERKNS_4FontE' build/ppc-webcore/webcore_probe/WebCoreProbe.xcoff 2>&1 | head -n 40 || true
+          "$RETRO68/bin/powerpc-apple-macos-objdump" -d --disassemble='._ZN7WebCore16FontPlatformDataC1EfbbNS_15FontOrientationENS_16FontWidthVariantENS_17TextRenderingModeEPKNS_22FontCustomPlatformDataE' build/ppc-webcore/webcore_probe/WebCoreProbe.xcoff 2>&1 | head -n 60 || true
+          "$RETRO68/bin/powerpc-apple-macos-objdump" -d --disassemble='._ZN7WebCore4Font17platformGlyphInitEv' build/ppc-webcore/webcore_probe/WebCoreProbe.xcoff 2>&1 | head -n 60 || true
           python3 - <<'PY'
-          import subprocess, collections
-          nm = subprocess.check_output(["/home/runner/.local/opt/retro68/bin/powerpc-apple-macos-nm", "-n", "build/ppc-webcore/webcore_probe/WebCoreProbe.xcoff"], text=True, errors="replace")
-          by_addr = collections.defaultdict(list)
-          bss_addrs = []
-          for line in nm.splitlines():
-              parts = line.split()
-              if len(parts) >= 3 and parts[1] in ("b", "B", "d", "D"):
-                  addr, typ, name = parts[0], parts[1], parts[2]
-                  by_addr[(typ.lower(), addr)].append((typ, name))
-                  if typ.lower() == "b":
-                      bss_addrs.append((addr, typ, name))
-          dups = [(k, v) for k, v in by_addr.items() if k[0] == "b" and len(set(n for _, n in v)) > 1]
-          print(f"Total bss symbols: {len(bss_addrs)}, duplicate-address bss slots: {len(dups)}")
-          for k, v in dups[:30]:
-              print("  DUP BSS:", k, v[:6])
-          for i, (addr, typ, name) in enumerate(bss_addrs):
-              if "emptyValue" in name or "s_count" in name:
-                  lo = max(0, i - 5)
-                  hi = min(len(bss_addrs), i + 6)
-                  print(f"--- Context around {name} ---")
-                  for a, t, n in bss_addrs[lo:hi]:
-                      print(f"  {a} {t} {n}")
+          import subprocess, struct
+          xcoff = "build/ppc-webcore/webcore_probe/WebCoreProbe.xcoff"
+          data = open(xcoff, "rb").read()
+          # Parse XCOFF32 file header + optional header + section headers
+          f_magic, f_nscns, f_timdat, f_symptr, f_nsyms, f_opthdr, f_flags = struct.unpack_from(">HHIIIHH", data, 0)
+          print(f"XCOFF magic=0x{f_magic:x} nscns={f_nscns} opthdr={f_opthdr}")
+          o_toc = struct.unpack_from(">I", data, 20 + 48)[0] if f_opthdr >= 52 else 0
+          print(f"o_toc (RTOC) = 0x{o_toc:08x}")
+          secs = {}
+          off = 20 + f_opthdr
+          for i in range(f_nscns):
+              name, paddr, vaddr, size, scnptr, relptr, lnnoptr, nreloc, nlnno, flags = struct.unpack_from(">8sIIIIIIHHI", data, off)
+              sname = name.rstrip(b"\0").decode("latin1")
+              secs[sname] = (vaddr, size, scnptr, flags)
+              print(f"  sec[{i+1}] {sname:10s} vaddr=0x{vaddr:08x} size=0x{size:08x} scnptr=0x{scnptr:08x}")
+              off += 40
+          dv, ds, dp, _ = secs[".data"]
+          # FontCache.o minimal TOC is at lwz r30, 1264(r2) => o_toc + 1264
+          r30_slot = o_toc + 1264
+          r30_val = struct.unpack_from(">I", data, dp + (r30_slot - dv))[0]
+          print(f"FontCache r30 slot=0x{r30_slot:08x} -> r30=0x{r30_val:08x}")
+          for disp in (0, 100, 104):
+              val = struct.unpack_from(">I", data, dp + (r30_val + disp - dv))[0]
+              print(f"  [r30+{disp}] @ 0x{r30_val+disp:08x} = 0x{val:08x}")
+          # Parse .loader section relocations affecting r30_val+100, r30_val+104, and all relocs pointing near 0x30f7d0..0x30f800
+          lv, ls, lp, _ = secs[".loader"]
+          l_version, l_nsyms, l_nreloc, l_istlen, l_nimpid, l_impoff, l_stlen, l_stoff = struct.unpack_from(">IIIIIIII", data, lp)
+          print(f"Loader: ver={l_version} nsyms={l_nsyms} nreloc={l_nreloc}")
+          rel_base = lp + 32 + l_nsyms * 24
+          target_slots = {r30_slot, r30_val + 100, r30_val + 104}
+          for i in range(l_nreloc):
+              l_vaddr, l_symndx, l_rtype, l_rsecnm = struct.unpack_from(">IiHH", data, rel_base + i * 12)
+              if l_vaddr in target_slots:
+                  cur = struct.unpack_from(">I", data, dp + (l_vaddr - dv))[0]
+                  print(f"  LDR_REL vaddr=0x{l_vaddr:08x} symndx={l_symndx} rtype=0x{l_rtype:x} rsec={l_rsecnm} cur_val=0x{cur:08x}")
+              elif l_rsecnm == 2 and dv <= l_vaddr < dv + ds:
+                  cur = struct.unpack_from(">I", data, dp + (l_vaddr - dv))[0]
+                  if 0x0030f7c0 <= cur <= 0x0030f808:
+                      print(f"  NEAR_REL vaddr=0x{l_vaddr:08x} symndx={l_symndx} rtype=0x{l_rtype:x} cur_val=0x{cur:08x}")
           PY
           ccache -s
       - name: Save WebCore ccache (always, even on partial compile)
