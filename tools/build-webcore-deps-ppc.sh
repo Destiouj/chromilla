@@ -348,20 +348,25 @@ if [ ! -f "$prefix/lib/libsqlite3.a" ]; then
     unzip -q "$work/src/sqlite-amalgamation-3460000.zip" -d "$work/build"
     (
         cd "$work/build/sqlite-amalgamation-3460000"
-        cat > config.h <<'SQLCFG'
+        cat > sqlite_cfg.h <<'SQLCFG'
 #define HAVE_STDINT_H 1
 #define HAVE_INTTYPES_H 1
 #define HAVE_UNISTD_H 1
 #define HAVE_GMTIME_R 1
 #define HAVE_LOCALTIME_R 1
 #define HAVE_USLEEP 1
-#define HAVE_FCHOWN 0
-#define HAVE_READLINK 0
-#define HAVE_LSTAT 0
-#define HAVE_UTIME 0
-#define HAVE_NANOSLEEP 0
+#define HAVE_NANOSLEEP 1
 #define HAVE_FDATASYNC 0
 #define HAVE_POSIX_FALLOCATE 0
+#define HAVE_MREMAP 0
+#define HAVE_STRERROR_R 0
+#undef HAVE_FCHOWN
+#undef HAVE_READLINK
+#undef HAVE_LSTAT
+#undef HAVE_UTIME
+#undef HAVE_FCHMOD
+#include <time.h>
+int nanosleep(const struct timespec *req, struct timespec *rem);
 SQLCFG
         "$CC_PPC" $BASE_CFLAGS -I. -c sqlite3.c -o sqlite3.o \
             -D_HAVE_SQLITE_CONFIG_H=1 \
@@ -369,11 +374,13 @@ SQLCFG
             -DSQLITE_THREADSAFE=0 \
             -DSQLITE_OMIT_LOAD_EXTENSION=1 \
             -DSQLITE_OMIT_WAL=1 \
+            -DSQLITE_MAX_MMAP_SIZE=0 \
             -DSQLITE_TEMP_STORE=3 \
             -DSQLITE_DEFAULT_MEMSTATUS=0 \
             -DSQLITE_DISABLE_LFS=1 \
             -DSQLITE_ENABLE_LOCKING_STYLE=0 \
-            -DSQLITE_NO_SYNC=1
+            -DSQLITE_NO_SYNC=1 \
+            '-Dutimes(p,t)=0'
         "$AR_PPC" rcs "$prefix/lib/libsqlite3.a" sqlite3.o
         "$RANLIB_PPC" "$prefix/lib/libsqlite3.a"
         cp -f sqlite3.h sqlite3ext.h "$prefix/include/"
@@ -389,6 +396,9 @@ if [ ! -f "$prefix/lib/libmbedtls.a" ]; then
     python3 "$work/build/mbedtls-3.6.0/scripts/config.py" \
         -f "$work/build/mbedtls-3.6.0/include/mbedtls/mbedtls_config.h" \
         unset MBEDTLS_NET_C
+    python3 "$work/build/mbedtls-3.6.0/scripts/config.py" \
+        -f "$work/build/mbedtls-3.6.0/include/mbedtls/mbedtls_config.h" \
+        unset MBEDTLS_TIMING_C
     python3 "$work/build/mbedtls-3.6.0/scripts/config.py" \
         -f "$work/build/mbedtls-3.6.0/include/mbedtls/mbedtls_config.h" \
         set MBEDTLS_NO_PLATFORM_ENTROPY
