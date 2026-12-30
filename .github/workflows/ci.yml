@@ -294,6 +294,116 @@ jobs:
               --notes "$NOTES"
           fi
 
+  stage3a-deps:
+    name: Stage 3A — Cross-compile WebCore Deps (Cairo/FT/HB/PNG/JPG/WebP/XML2/SQLite/MbedTLS)
+    needs: [toolchain, icu-ppc]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    concurrency:
+      group: stage3a-deps-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check WebCore deps PPC cache
+        id: deps_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.local/opt/webcore-deps-ppc
+          key: webcore-deps-ppc-${{ runner.os }}-${{ hashFiles('tools/build-webcore-deps-ppc.sh') }}
+          lookup-only: true
+      - name: Restore Retro68 cache
+        if: steps.deps_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.local/opt/retro68
+          key: retro68-${{ runner.os }}-${{ hashFiles('toolchain/build.sh') }}
+          fail-on-cache-miss: true
+      - name: Restore ICU PPC cache
+        if: steps.deps_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.local/opt/icu-ppc
+          key: icu-ppc-74.2-${{ runner.os }}-${{ hashFiles('tools/build-icu-ppc.sh', 'patches/icu/**') }}
+          fail-on-cache-miss: true
+      - name: Install build dependencies
+        if: steps.deps_cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q cmake ninja-build meson pkg-config curl xz-utils bzip2 unzip python3 fonts-dejavu-core
+      - name: Build Stage 3A WebCore static libraries (PPC32 BE)
+        if: steps.deps_cache.outputs.cache-hit != 'true'
+        run: |
+          chmod +x tools/*.sh toolchain/*.sh
+          tools/build-webcore-deps-ppc.sh
+      - name: Save WebCore deps PPC cache
+        if: steps.deps_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.local/opt/webcore-deps-ppc
+          key: webcore-deps-ppc-${{ runner.os }}-${{ hashFiles('tools/build-webcore-deps-ppc.sh') }}
+
+  stage3a-cairo-probe:
+    name: Stage 3A — Build CairoProbe (Mac OS 9 PPC32 PEF)
+    needs: [toolchain, stage3a-deps]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    concurrency:
+      group: stage3a-cairo-probe-${{ github.ref }}
+      cancel-in-progress: true
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore Retro68 cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.local/opt/retro68
+          key: retro68-${{ runner.os }}-${{ hashFiles('toolchain/build.sh') }}
+          fail-on-cache-miss: true
+      - name: Restore WebCore deps PPC cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.local/opt/webcore-deps-ppc
+          key: webcore-deps-ppc-${{ runner.os }}-${{ hashFiles('tools/build-webcore-deps-ppc.sh') }}
+          fail-on-cache-miss: true
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q $RETRO68_DEPS
+      - name: Build CairoProbe (Mac OS 9 PPC32 PEF)
+        run: |
+          chmod +x build.sh toolchain/*.sh tools/*.sh
+          ./build.sh cairo
+          ls -lh build/ppc-cairo/cairo_probe/
+      - name: Upload Stage 3A CairoProbe artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: chromilla-stage3a-cairoprobe-ppc
+          path: |
+            build/ppc-cairo/cairo_probe/CairoProbe.bin
+            build/ppc-cairo/cairo_probe/CairoProbe.dsk
+            build/ppc-cairo/cairo_probe/CairoProbe.APPL
+            ~/.local/opt/webcore-deps-ppc/share/fonts/DejaVuSans.ttf
+      - name: Publish pre-release v0.4.0-stage3a
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v0.4.0-stage3a"
+          NOTES="Stage 3A: Cairo 1.18 + pixman + FreeType + HarfBuzz + libpng + libjpeg-turbo + libwebp + libxml2 + SQLite3 + Mbed TLS 3.6 + zlib -> QuickDraw 32-bit GWorld CairoProbe from commit ${{ github.sha }}."
+          ASSETS="build/ppc-cairo/cairo_probe/CairoProbe.bin build/ppc-cairo/cairo_probe/CairoProbe.dsk"
+          if [ -f "$HOME/.local/opt/webcore-deps-ppc/share/fonts/DejaVuSans.ttf" ]; then
+            ASSETS="$ASSETS $HOME/.local/opt/webcore-deps-ppc/share/fonts/DejaVuSans.ttf"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" $ASSETS --clobber
+          else
+            gh release create "$TAG" $ASSETS \
+              --prerelease \
+              --title "Chromilla Stage 3A — CairoProbe (WebCore Graphics & Support Libs, Mac OS 9 PPC)" \
+              --notes "$NOTES"
+          fi
+
   export-retro68:
     name: Export cached Retro68 toolchain (dispatch only)
     if: github.event_name == 'workflow_dispatch'

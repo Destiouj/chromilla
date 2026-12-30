@@ -44,8 +44,24 @@ case "$mode" in
         cmake --build "$build_dir" "$@"
         ls -lh "$build_dir/jsc/libJavaScriptCore.a" "$build_dir/jsc_probe/"
         ;;
+    cairo)
+        shift || true
+        . "$here/toolchain/find.sh"
+        tc="$RETRO68/powerpc-apple-macos/cmake/retroppc.toolchain.cmake"
+        if [ ! -f "$tc" ]; then
+            echo "error: Retro68 PPC toolchain file not found at $tc" >&2
+            exit 1
+        fi
+        build_dir="$here/build/ppc-cairo"
+        cmake -S "$here" -B "$build_dir" -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$tc" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCHROMILLA_BUILD_CAIRO_PROBE=ON
+        cmake --build "$build_dir" "$@"
+        ls -lh "$build_dir/cairo_probe/"
+        ;;
     *)
-        echo "usage: $0 [ppc|jsc]" >&2
+        echo "usage: $0 [ppc|jsc|cairo]" >&2
         exit 2
         ;;
 esac

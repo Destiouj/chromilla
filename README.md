@@ -10,8 +10,9 @@ See [docs/PORTING-MACOS9.md](docs/PORTING-MACOS9.md) for full technical notes.
 
 - [x] **Stage 0 — Toolchain, `compat/os9`, & `ChromillaProbe`:** Passed **9/9** on Classic Mac OS 9 (`192.168.1.35`, 435 MB TempMem free). Retro68 GCC 16.1.0 C++20 CI pipeline, Classic Mac OS 9 POSIX/TempMem `mmap`/`ThreadsLib` `pthread`/`clock_gettime`/`getentropy` shim, and Open Transport HTTP log server on `:8080`.
 - [x] **Stage 1 — WebKit `WTF` (`libWTF.a` + `WTFProbe`):** Passed **9/9** on Classic Mac OS 9 (`192.168.1.35`). ICU4C 74.2 PPC32 BE (`icudt74b.dat` in TempMem) + WebKitGTK 2.44.4 `Source/WTF` (`USE_SYSTEM_MALLOC=1`, `OS(MACOS9)` `RunLoop`, `OSAllocator`, `ThreadingPOSIX`).
-- [ ] **Stage 2 — `JavaScriptCore` (`ENABLE_C_LOOP=ON`, `ENABLE_JIT=OFF`) + `JSCProbe`:** Built & published as `v0.3.0-stage2`; verifying ES2023+ / `Intl` / microtasks / `Proxy` / GC stress on Mac OS 9 (`192.168.1.35`).
-- [ ] **Stage 3 — `WebCore` (HTML/CSS/DOM/Layout) + Cairo software rasterizer → QuickDraw `GWorld` + Open Transport / Mbed TLS + Milla AuBL blocker.**
+- [x] **Stage 2 — `JavaScriptCore` (`ENABLE_C_LOOP=ON`, `ENABLE_JIT=OFF`) + `JSCProbe`:** Passed on Classic Mac OS 9 (`v0.3.0-stage2`). Full ES2023+ (closures, private fields, BigInt, Yarr Unicode RegExp, `Intl`, `Proxy`/`Reflect`, `try`/`catch`/`RangeError` recovery, 20k cyclic GC stress).
+- [ ] **Stage 3A — Graphics & WebCore Support Libs (`zlib`, `libpng`, `libjpeg-turbo`, `libwebp`, `FreeType`, `HarfBuzz`, `pixman`, `Cairo`, `libxml2`, `sqlite3`, `mbedTLS`) + `CairoProbe` (Cairo ARGB32 → QuickDraw `GWorld`).**
+- [ ] **Stage 3B — `WebCore` (HTML/CSS/DOM/Layout) + Cairo software rasterizer + Open Transport / Mbed TLS + Milla AuBL blocker.**
 - [ ] **Stage 4 — `WebKitLegacy` + Milla Classic Mac OS 9 shell (tabs, menus, Appearance Manager, QuickTime 6 H.264/Opus streaming, `.hqx`/`.sea.bin`).**
 
 ## Pulling Test Logs Over HTTP

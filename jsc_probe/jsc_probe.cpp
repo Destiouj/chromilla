@@ -411,10 +411,12 @@ int main()
             ui_step(ui, "jsc-promise-microtask-drain");
             detail.clear();
             const char *drain =
-                "globalThis.__mt = '';"
-                "Promise.resolve('a').then(v => { __mt += v; return 'b'; }).then(v => { __mt += v; });"
-                "(async () => { const x = await Promise.all([1, 2, 3]); __mt += x.reduce((p, q) => p + q, 0); })();"
-                "true";
+                "(() => {"
+                "  globalThis.__mt = '';"
+                "  Promise.resolve('a').then(v => { __mt += v; return 'b'; }).then(v => { __mt += v; });"
+                "  (async () => { const x = await Promise.all([1, 2, 3]); __mt += x.reduce((p, q) => p + q, 0); })();"
+                "  return true;"
+                "})()";
             std::string tmp;
             eval_expect_true(ctx, drain, tmp);
             bool ok = eval_expect_true(ctx, "globalThis.__mt === 'ab6'", detail);
