@@ -74,7 +74,7 @@ strip = '$STRIP_PPC'
 pkg-config = 'pkg-config'
 
 [built-in options]
-c_args = ['-O2', '-I$OS9_INC', '-I$prefix/include', '-DCAIRO_NO_MUTEX=1', '-Wno-incompatible-pointer-types']
+c_args = ['-O2', '-I$OS9_INC', '-I$prefix/include', '-DCAIRO_NO_MUTEX=1', '-DHAVE_CTIME_R=1', '-Wno-incompatible-pointer-types']
 cpp_args = ['-O2', '-I$OS9_INC', '-I$prefix/include', '-DCAIRO_NO_MUTEX=1']
 c_link_args = ['-L$prefix/lib']
 cpp_link_args = ['-L$prefix/lib']
