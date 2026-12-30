@@ -1,6 +1,6 @@
 --- a/binutils/bfd/xcofflink.c
 +++ b/binutils/bfd/xcofflink.c
-@@ -4480,24 +4480,56 @@
+@@ -4480,24 +4480,55 @@
        return csect_entry;
      }
  
@@ -43,7 +43,6 @@
 +	    for (s = ibfd->sections; s != NULL; s = s->next)
 +	      {
 +		if (s->output_section == osec
-+		    && (s->flags & SEC_CODE) != 0
 +		    && (s->flags & SEC_EXCLUDE) == 0
 +		    && s->size > 0
 +		    && s->gc_mark != 0)
@@ -75,7 +74,18 @@
  
    if (!_bfd_generic_link_add_one_symbol (info, htab->params->stub_bfd,
  					 csect_name, BSF_GLOBAL, csect, 0,
-@@ -4614,18 +4646,17 @@
+@@ -4607,25 +4638,27 @@
+ 		  + irel->r_vaddr
+ 		  - sec->vma);
+ 
+-      max_offset = 1 << 25 ;
++      /* Use a 31 MB safety threshold (1 MB margin below +-32 MB) so
++	 xcoff_complain_overflow_signed_func never false-overflows when
++	 adding a large input_section->vma addend to *relocation.  */
++      max_offset = (1u << 25) - (1u << 20);
+ 
+       offset = destination - location;
+ 
        if (offset + max_offset < 2 * max_offset)
  	return xcoff_stub_none;
  
@@ -101,7 +111,7 @@
  	}
        break;
      }
-@@ -4660,9 +4691,9 @@
+@@ -4660,9 +4693,9 @@
        return NULL;
  
      case xcoff_stub_indirect_call:
@@ -114,7 +124,7 @@
  
      case xcoff_stub_shared_call:
        stub_csect->reloc_count++;
-@@ -4679,10 +4710,10 @@
+@@ -4679,10 +4712,10 @@
    hstub->htarget = htarget;
    hstub->stub_offset = stub_offset;
  
@@ -129,7 +139,7 @@
      {
        struct xcoff_link_hash_entry *hds = htarget->descriptor;
        asection *hds_section = hds->root.u.def.section;
-@@ -4775,14 +4806,26 @@
+@@ -4775,14 +4808,26 @@
    switch (hstub->stub_type)
      {
      case xcoff_stub_indirect_call:
@@ -163,7 +173,7 @@
        break;
  
      case xcoff_stub_shared_call:
-@@ -5046,6 +5089,9 @@
+@@ -5046,6 +5091,9 @@
    asection *sec, *osec;
    bfd_vma off;
    bfd_byte *p;
