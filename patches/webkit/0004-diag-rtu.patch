@@ -13,40 +13,62 @@
  namespace WebCore {
  
  struct FontPlatformDataCacheKey {
-@@ -258,6 +264,48 @@
+@@ -85,8 +91,32 @@
+ };
+ 
+ struct FontDataCacheKeyHash {
+-    static unsigned hash(const FontPlatformData& data) { return data.hash(); }
+-    static bool equal(const FontPlatformData& a, const FontPlatformData& b) { return a == b; }
++    static unsigned hash(const FontPlatformData& data)
++    {
++#if OS(MACOS9)
++        static unsigned hc = 0;
++        if (hc < 6 || (hc % 50000) == 0) {
++            char b[64];
++            std::snprintf(b, sizeof(b), "FDK: hash #%u = 0x%x", hc, data.hash());
++            os9_wtf_trace(b);
++        }
++        ++hc;
++#endif
++        return data.hash();
++    }
++    static bool equal(const FontPlatformData& a, const FontPlatformData& b)
++    {
++#if OS(MACOS9)
++        static unsigned ec = 0;
++        if (ec < 6 || (ec % 50000) == 0) {
++            char b[64];
++            std::snprintf(b, sizeof(b), "FDK: equal #%u", ec);
++            os9_wtf_trace(b);
++        }
++        ++ec;
++#endif
++        return a == b;
++    }
+     static constexpr bool safeToCompareToEmptyOrDeleted = true;
+ };
+ 
+@@ -95,6 +125,15 @@
+     static const FontPlatformData& emptyValue()
+     {
+         static NeverDestroyed<FontPlatformData> key(0.f, false, false);
++#if OS(MACOS9)
++        static unsigned evc = 0;
++        if (evc < 6 || (evc % 50000) == 0) {
++            char b[64];
++            std::snprintf(b, sizeof(b), "FDK: emptyVal #%u", evc);
++            os9_wtf_trace(b);
++        }
++        ++evc;
++#endif
+         return key;
+     }
+     static void constructDeletedValue(FontPlatformData& slot)
+@@ -258,6 +297,19 @@
      Locker locker { m_fontLock };
  #endif
  
 +#if OS(MACOS9)
-+    {
-+        char b[128];
-+        alignas(FontPlatformData) unsigned char zbuf[sizeof(FontPlatformData)];
-+        std::memset(zbuf, 0, sizeof(zbuf));
-+        const auto& zpd = *reinterpret_cast<const FontPlatformData*>(zbuf);
-+        bool zeq = (zpd == FontDataCacheKeyTraits::emptyValue());
-+        const auto* tbl = *reinterpret_cast<const unsigned* const*>(&m_fontDataCaches->data);
-+        unsigned ts = tbl ? tbl[-1] : 0;
-+        unsigned tm = tbl ? tbl[-2] : 0;
-+        unsigned kc = tbl ? tbl[-3] : 0;
-+        unsigned dc = tbl ? tbl[-4] : 0;
-+        std::snprintf(b, sizeof(b), "FC: PD sz=%.1f h=0x%x ts=%u tm=%u kc=%u dc=%u zeq=%d",
-+            static_cast<double>(platformData.size()), platformData.hash(), ts, tm, kc, dc, zeq ? 1 : 0);
-+        os9_wtf_trace(b);
-+        if (tbl && ts <= 16) {
-+            using Bucket = KeyValuePair<FontPlatformData, Ref<Font>>;
-+            const auto* buckets = reinterpret_cast<const Bucket*>(tbl);
-+            for (unsigned bi = 0; bi < ts; ++bi) {
-+                bool emp = (buckets[bi].key == FontDataCacheKeyTraits::emptyValue());
-+                bool del = FontDataCacheKeyTraits::isDeletedValue(buckets[bi].key);
-+                if (!emp || bi == (platformData.hash() & tm)) {
-+                    std::snprintf(b, sizeof(b), "  b[%u]: sf=%p sz=%.1f emp=%d del=%d",
-+                        bi, static_cast<void*>(buckets[bi].key.scaledFont()),
-+                        static_cast<double>(buckets[bi].key.size()), emp ? 1 : 0, del ? 1 : 0);
-+                    os9_wtf_trace(b);
-+                }
-+            }
-+        }
-+    }
 +    os9_wtf_trace("FC: before find");
 +    auto it = m_fontDataCaches->data.find(platformData);
 +    os9_wtf_trace(it != m_fontDataCaches->data.end() ? "FC: find HIT" : "FC: find MISS");
@@ -62,7 +84,7 @@
      auto addResult = m_fontDataCaches->data.ensure(platformData, [&] {
          return Font::create(platformData, Font::Origin::Local);
      });
-@@ -265,6 +313,7 @@
+@@ -265,6 +317,7 @@
      ASSERT(addResult.iterator->value->platformData() == platformData);
  
      return addResult.iterator->value.copyRef();
