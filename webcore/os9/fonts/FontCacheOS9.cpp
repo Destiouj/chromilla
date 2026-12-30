@@ -14,6 +14,8 @@
 #include FT_FREETYPE_H
 #include <cstdio>
 
+extern "C" void os9_wtf_trace(const char*);
+
 namespace WebCore {
 
 struct OS9FontSlot {
@@ -94,6 +96,7 @@ static void ensureOS9FontsLoaded()
     tryLoadFontSlot(g_os9SansBold, kSansBoldCandidates, "DejaVu Sans", false);
     tryLoadFontSlot(g_os9SerifRegular, kSerifCandidates, "DejaVu Serif", false);
     tryLoadFontSlot(g_os9MonoRegular, kMonoCandidates, "DejaVu Sans Mono", true);
+    os9_wtf_trace(g_os9SansRegular.cairoFace ? "FontCacheOS9: DejaVuSans loaded OK" : "FontCacheOS9: DejaVuSans NOT FOUND!");
 }
 
 cairo_font_face_t* os9DefaultCairoFontFace()

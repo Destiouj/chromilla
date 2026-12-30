@@ -11,6 +11,9 @@
 #include "DocumentWriter.h"
 #include "Element.h"
 #include "EmptyClients.h"
+#include "Font.h"
+#include "FontCache.h"
+#include "FontDescription.h"
 #include "FrameLoader.h"
 #include "GraphicsContextCairo.h"
 #include "IntRect.h"
@@ -350,6 +353,38 @@ bool wc_probe_run(
     docLoader->writer().begin(WTF::URL({ }, "https://chromilla.macos9.local/"_s));
     step("step 4b2: DocumentWriter::addData (HTML5 + CSS3 + inline JS)");
     docLoader->writer().addData(WebCore::SharedBuffer::create(kDemoHTML, std::strlen(kDemoHTML)));
+
+    if (auto *preDoc = mainFrame->document()) {
+        std::string preBadge;
+        if (auto el = preDoc->getElementById(AtomString("badge"_s)))
+            preBadge = el->textContent().utf8().data();
+        char pbuf[96];
+        std::snprintf(pbuf, sizeof(pbuf), "step 4b2-post: badge='%s' title='%s'",
+                      preBadge.c_str(), preDoc->title().utf8().data());
+        step(pbuf);
+    }
+
+    step("step 4b2-font: FontCache::lastResortFallbackFont");
+    {
+        WebCore::FontDescription fd;
+        fd.setComputedSize(14.0f);
+        auto &fc = WebCore::FontCache::forCurrentThread();
+        auto font = fc.lastResortFallbackFont(fd);
+        char fbuf[96];
+        std::snprintf(fbuf, sizeof(fbuf), "step 4b2-font OK: spaceW=%.1f scaled=%p",
+                      static_cast<double>(font->spaceWidth()),
+                      static_cast<void *>(font->platformData().scaledFont()));
+        step(fbuf);
+    }
+
+    step("step 4b2-style: doc->updateStyleIfNeeded()");
+    if (auto *preDoc = mainFrame->document())
+        preDoc->updateStyleIfNeeded();
+
+    step("step 4b2-layout: doc->updateLayoutIgnorePendingStylesheets()");
+    if (auto *preDoc = mainFrame->document())
+        preDoc->updateLayoutIgnorePendingStylesheets();
+
     step("step 4b3: DocumentWriter::end");
     docLoader->writer().end();
 

@@ -228,7 +228,11 @@ int pthread_join(pthread_t thread, void **retval)
     if (slot <= 0 || slot >= OS9_MAX_THREADS || !g_threads[slot].in_use) {
         return ESRCH;
     }
+    unsigned long spins = 0;
     while (!g_threads[slot].finished) {
+        if (++spins == 20000ul) {
+            os9_wtf_trace("HANG: pthread_join spinning");
+        }
         YieldToThread(g_threads[slot].mac_id);
     }
     if (retval) {
@@ -386,7 +390,11 @@ int pthread_mutex_lock(pthread_mutex_t *mutex)
     Os9LockState *st = find_or_create_lock(mutex, 1);
     if (!st) return ENOMEM;
     pthread_t me = pthread_self();
+    unsigned long spins = 0;
     while (st->depth > 0 && st->owner != me) {
+        if (++spins == 20000ul) {
+            os9_wtf_trace("HANG: pthread_mutex_lock spinning");
+        }
         YieldToAnyThread();
     }
     st->owner = me;
@@ -470,7 +478,11 @@ int pthread_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex)
     if (!st) return ENOMEM;
     uint32_t seen = st->seq;
     pthread_mutex_unlock(mutex);
+    unsigned long spins = 0;
     while (st->seq == seen) {
+        if (++spins == 20000ul) {
+            os9_wtf_trace("HANG: pthread_cond_wait spinning");
+        }
         YieldToAnyThread();
     }
     pthread_mutex_lock(mutex);
@@ -486,7 +498,11 @@ int pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *mutex,
     uint32_t seen = st->seq;
     pthread_mutex_unlock(mutex);
     int rc = 0;
+    unsigned long spins = 0;
     while (st->seq == seen) {
+        if (++spins == 20000ul) {
+            os9_wtf_trace("HANG: pthread_cond_timedwait spinning");
+        }
         struct timespec now;
         if (clock_gettime(CLOCK_REALTIME, &now) == 0) {
             if (now.tv_sec > abstime->tv_sec ||

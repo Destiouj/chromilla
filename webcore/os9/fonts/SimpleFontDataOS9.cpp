@@ -19,6 +19,8 @@
 #include FT_TRUETYPE_TAGS_H
 #include <wtf/MathExtras.h>
 
+extern "C" void os9_wtf_trace(const char*);
+
 namespace WebCore {
 
 static RefPtr<cairo_scaled_font_t> scaledFontWithoutMetricsHinting(cairo_scaled_font_t* scaledFont)
@@ -73,6 +75,9 @@ static float heightOfCharacter(cairo_scaled_font_t* scaledFont, const char* char
 
 void Font::platformInit()
 {
+    static bool s_traced = false;
+    if (!s_traced)
+        os9_wtf_trace("SimpleFontDataOS9: platformInit start");
     if (!m_platformData.size() || !m_platformData.scaledFont())
         return;
 
@@ -141,6 +146,10 @@ void Font::platformInit()
 
     if (equalIgnoringASCIICase(m_platformData.familyName(), "Ahem"_s))
         m_allowsAntialiasing = false;
+    if (!s_traced) {
+        s_traced = true;
+        os9_wtf_trace("SimpleFontDataOS9: platformInit done");
+    }
 }
 
 void Font::platformCharWidthInit()
