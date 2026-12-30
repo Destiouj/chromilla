@@ -128,8 +128,8 @@ if(TARGET WTF AND EXISTS "${WEBKIT_ROOT}/Source/WebCore/PAL/pal/CMakeLists.txt")
         -Wno-unused-function
         -Wno-sign-compare
         -Wno-missing-field-initializers
-        -include "${CMAKE_BINARY_DIR}/wtf/derived/cmakeconfig.h"
-        -include "${CMAKE_SOURCE_DIR}/webcore/webcore_config.h"
+        "SHELL:-include \"${CMAKE_BINARY_DIR}/wtf/derived/cmakeconfig.h\""
+        "SHELL:-include \"${CMAKE_SOURCE_DIR}/webcore/webcore_config.h\""
     )
     target_link_libraries(PAL PUBLIC
         WTF

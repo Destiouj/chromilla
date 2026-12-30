@@ -47,7 +47,9 @@ def main() -> int:
     seen: set[str] = set()
     patterns = [
         r"^\s*set\s*\(\s*WebCore_NON_SVG_IDL_FILES\b",
+        r"^\s*list\s*\(\s*APPEND\s+WebCore_NON_SVG_IDL_FILES\b",
         r"^\s*set\s*\(\s*WebCore_SVG_IDL_FILES\b",
+        r"^\s*list\s*\(\s*APPEND\s+WebCore_SVG_IDL_FILES\b",
         r"^\s*list\s*\(\s*APPEND\s+WebCore_IDL_FILES\b",
     ]
     for pat in patterns:
