@@ -5,6 +5,14 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      webcore_runner:
+        description: "Runner for Stage 3B WebCore build (ubuntu-latest free or colab-8c self-hosted)"
+        type: choice
+        options:
+          - ubuntu-latest
+          - colab-8c
+        default: ubuntu-latest
 
 permissions:
   contents: read
@@ -403,6 +411,75 @@ jobs:
               --title "Chromilla Stage 3A — CairoProbe (WebCore Graphics & Support Libs, Mac OS 9 PPC)" \
               --notes "$NOTES"
           fi
+
+  stage3b-webcore:
+    name: Stage 3B — WebKit 2.44.4 PAL + WebCore DerivedSources/Build (Mac OS 9 PPC)
+    needs: [toolchain, icu-ppc, stage3a-deps]
+    runs-on: ${{ inputs.webcore_runner == 'colab-8c' && 'self-hosted' || 'ubuntu-latest' }}
+    timeout-minutes: 180
+    concurrency:
+      group: stage3b-webcore-${{ github.ref }}
+      cancel-in-progress: true
+    permissions:
+      contents: write
+    env:
+      CCACHE_DIR: /home/runner/.ccache-webcore
+      CCACHE_MAXSIZE: 4G
+      CCACHE_COMPRESSION: "true"
+      CCACHE_COMPILERCHECK: "%compiler% --version"
+      CCACHE_NOHASHDIR: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore Retro68 cache
+        uses: actions/cache/restore@v4
+        with:
+          path: /home/runner/.local/opt/retro68
+          key: retro68-${{ runner.os }}-${{ hashFiles('toolchain/build.sh') }}
+          fail-on-cache-miss: true
+      - name: Restore ICU PPC cache
+        uses: actions/cache/restore@v4
+        with:
+          path: /home/runner/.local/opt/icu-ppc
+          key: icu-ppc-74.2-${{ runner.os }}-${{ hashFiles('tools/build-icu-ppc.sh', 'patches/icu/**') }}
+          fail-on-cache-miss: true
+      - name: Restore WebCore deps PPC cache
+        uses: actions/cache/restore@v4
+        with:
+          path: /home/runner/.local/opt/webcore-deps-ppc
+          key: webcore-deps-ppc-${{ runner.os }}-${{ hashFiles('tools/build-webcore-deps-ppc.sh') }}
+          fail-on-cache-miss: true
+      - name: Restore WebCore ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: /home/runner/.ccache-webcore
+          key: webcore-ccache-${{ runner.os }}-${{ github.sha }}-${{ github.run_id }}
+          restore-keys: |
+            webcore-ccache-${{ runner.os }}-
+      - name: Install build & generator dependencies
+        run: |
+          SUDO=""
+          if command -v sudo >/dev/null 2>&1 && [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
+          $SUDO apt-get update -q
+          $SUDO apt-get install -y -q $RETRO68_DEPS ccache gperf curl xz-utils patch python3 perl
+      - name: Fetch & patch WebKitGTK 2.44.4
+        run: |
+          chmod +x tools/*.sh tools/*.py toolchain/*.sh build.sh
+          tools/fetch-webkit.sh
+          tools/apply-webkit-patches.sh
+      - name: Build Stage 3B-1 (libPAL.a + WebCoreDerivedSources)
+        run: |
+          export RETRO68=/home/runner/.local/opt/retro68
+          export ICU_PPC=/home/runner/.local/opt/icu-ppc
+          export WEBCORE_DEPS_PPC=/home/runner/.local/opt/webcore-deps-ppc
+          mkdir -p "$CCACHE_DIR"
+          ./build.sh webcore-gen -- -k 0
+          ccache -s
+      - name: Save WebCore ccache (always, even on partial compile)
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: /home/runner/.ccache-webcore
+          key: webcore-ccache-${{ runner.os }}-${{ github.sha }}-${{ github.run_id }}
 
   export-retro68:
     name: Export cached Retro68 toolchain (dispatch only)
