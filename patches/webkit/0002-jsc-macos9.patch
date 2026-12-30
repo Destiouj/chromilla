@@ -1,11 +1,12 @@
 --- a/Source/JavaScriptCore/bytecode/BytecodeIntrinsicRegistry.cpp
 +++ b/Source/JavaScriptCore/bytecode/BytecodeIntrinsicRegistry.cpp
-@@ -51,16 +51,42 @@
+@@ -51,19 +51,63 @@
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(BytecodeIntrinsicRegistry);
  
 +#if OS(MACOS9)
 +extern "C" void os9_wtf_trace(const char*);
++extern "C" int snprintf(char*, size_t, const char*, ...);
 +#define INITIALIZE_BYTECODE_INTRINSIC_NAMES_TO_SET(name) do { \
 +    auto* _impl = vm.propertyNames->builtinNames().name##PrivateName().impl(); \
 +    if (!_impl) { os9_wtf_trace("BIR NULL fn: " #name); } \
@@ -38,11 +39,39 @@
 +#endif
      JSC_FOREACH_LINK_TIME_CONSTANTS(INITIALIZE_BYTECODE_INTRINSIC_NAMES_TO_SET_FOR_LINK_TIME_CONSTANT)
 +#if OS(MACOS9)
-+    os9_wtf_trace("BIR: strongHandles");
++    {
++        char tbuf[128];
++        auto* hs = m_vm.heap.handleSet();
++        snprintf(tbuf, sizeof(tbuf), "BIR: strongHandles hs=%p undefSlot=%p", (void*)hs, (void*)m_undefined.slot());
++        os9_wtf_trace(tbuf);
++    }
 +#endif
  
      m_undefined.set(m_vm, jsUndefined());
++#if OS(MACOS9)
++    {
++        char tbuf[128];
++        auto* sl = m_undefined.slot();
++        auto* hs2 = sl ? HandleSet::heapFor(sl) : nullptr;
++        snprintf(tbuf, sizeof(tbuf), "BIR: after undef sl=%p hs2=%p", (void*)sl, (void*)hs2);
++        os9_wtf_trace(tbuf);
++    }
++#endif
      m_Infinity.set(m_vm, jsDoubleNumber(std::numeric_limits<double>::infinity()));
++#if OS(MACOS9)
++    os9_wtf_trace("BIR: after Infinity");
++#endif
+     m_iterationKindKey.set(m_vm, jsNumber(static_cast<unsigned>(IterationKind::Keys)));
+     m_iterationKindValue.set(m_vm, jsNumber(static_cast<unsigned>(IterationKind::Values)));
+     m_iterationKindEntries.set(m_vm, jsNumber(static_cast<unsigned>(IterationKind::Entries)));
+@@ -118,4 +162,7 @@
+     m_AsyncGeneratorSuspendReasonAwait.set(m_vm, jsNumber(static_cast<int32_t>(JSAsyncGenerator::AsyncGeneratorSuspendReason::Await)));
+     m_AsyncGeneratorSuspendReasonNone.set(m_vm, jsNumber(static_cast<int32_t>(JSAsyncGenerator::AsyncGeneratorSuspendReason::None)));
+     m_abstractModuleRecordFieldState.set(m_vm, jsNumber(static_cast<int32_t>(AbstractModuleRecord::Field::State)));
++#if OS(MACOS9)
++    os9_wtf_trace("BIR: done");
++#endif
+ }
 --- a/Source/JavaScriptCore/bytecode/BytecodeRewriter.h
 +++ b/Source/JavaScriptCore/bytecode/BytecodeRewriter.h
 @@ -236,7 +236,7 @@
