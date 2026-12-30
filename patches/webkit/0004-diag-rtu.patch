@@ -1,40 +1,72 @@
 --- a/Source/WebCore/platform/graphics/FontCache.cpp
 +++ b/Source/WebCore/platform/graphics/FontCache.cpp
-@@ -51,6 +51,11 @@
+@@ -51,6 +51,12 @@
  #include "OpenTypeVerticalData.h"
  #endif
  
 +#if OS(MACOS9)
 +#include <cstdio>
++#include <cstring>
 +extern "C" void os9_wtf_trace(const char*);
 +#endif
 +
  namespace WebCore {
  
  struct FontPlatformDataCacheKey {
-@@ -258,9 +263,25 @@
+@@ -258,6 +264,48 @@
      Locker locker { m_fontLock };
  #endif
  
 +#if OS(MACOS9)
 +    {
-+        char b[96];
-+        std::snprintf(b, sizeof(b), "FC: fontForPD sz=%.1f hash=0x%x cnt=%u",
-+            static_cast<double>(platformData.size()),
-+            platformData.hash(),
-+            m_fontDataCaches->data.size());
++        char b[128];
++        alignas(FontPlatformData) unsigned char zbuf[sizeof(FontPlatformData)];
++        std::memset(zbuf, 0, sizeof(zbuf));
++        const auto& zpd = *reinterpret_cast<const FontPlatformData*>(zbuf);
++        bool zeq = (zpd == FontDataCacheKeyTraits::emptyValue());
++        const auto* tbl = *reinterpret_cast<const unsigned* const*>(&m_fontDataCaches->data);
++        unsigned ts = tbl ? tbl[-1] : 0;
++        unsigned tm = tbl ? tbl[-2] : 0;
++        unsigned kc = tbl ? tbl[-3] : 0;
++        unsigned dc = tbl ? tbl[-4] : 0;
++        std::snprintf(b, sizeof(b), "FC: PD sz=%.1f h=0x%x ts=%u tm=%u kc=%u dc=%u zeq=%d",
++            static_cast<double>(platformData.size()), platformData.hash(), ts, tm, kc, dc, zeq ? 1 : 0);
 +        os9_wtf_trace(b);
++        if (tbl && ts <= 16) {
++            using Bucket = KeyValuePair<FontPlatformData, Ref<Font>>;
++            const auto* buckets = reinterpret_cast<const Bucket*>(tbl);
++            for (unsigned bi = 0; bi < ts; ++bi) {
++                bool emp = (buckets[bi].key == FontDataCacheKeyTraits::emptyValue());
++                bool del = FontDataCacheKeyTraits::isDeletedValue(buckets[bi].key);
++                if (!emp || bi == (platformData.hash() & tm)) {
++                    std::snprintf(b, sizeof(b), "  b[%u]: sf=%p sz=%.1f emp=%d del=%d",
++                        bi, static_cast<void*>(buckets[bi].key.scaledFont()),
++                        static_cast<double>(buckets[bi].key.size()), emp ? 1 : 0, del ? 1 : 0);
++                    os9_wtf_trace(b);
++                }
++            }
++        }
 +    }
-+#endif
++    os9_wtf_trace("FC: before find");
++    auto it = m_fontDataCaches->data.find(platformData);
++    os9_wtf_trace(it != m_fontDataCaches->data.end() ? "FC: find HIT" : "FC: find MISS");
++    if (it != m_fontDataCaches->data.end())
++        return it->value.copyRef();
++    os9_wtf_trace("FC: creating Font");
++    auto newFont = Font::create(platformData, Font::Origin::Local);
++    os9_wtf_trace("FC: before add");
++    m_fontDataCaches->data.add(platformData, newFont.copyRef());
++    os9_wtf_trace("FC: after add");
++    return newFont;
++#else
      auto addResult = m_fontDataCaches->data.ensure(platformData, [&] {
-+#if OS(MACOS9)
-+        os9_wtf_trace("FC: fontForPD creating Font");
-+#endif
          return Font::create(platformData, Font::Origin::Local);
      });
-+#if OS(MACOS9)
-+    os9_wtf_trace("FC: fontForPD done");
-+#endif
- 
+@@ -265,6 +313,7 @@
      ASSERT(addResult.iterator->value->platformData() == platformData);
  
+     return addResult.iterator->value.copyRef();
++#endif
+ }
+ 
+ void FontCache::purgeInactiveFontDataIfNeeded()
