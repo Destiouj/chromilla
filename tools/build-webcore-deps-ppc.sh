@@ -132,6 +132,9 @@ if [ ! -f "$prefix/lib/libpng16.a" ]; then
         -DZLIB_LIBRARY="$prefix/lib/libz.a"
     cmake --build "$work/build/libpng-obj" -j"$jobs"
     cmake --install "$work/build/libpng-obj"
+    if [ ! -f "$prefix/lib/libpng16.a" ] && [ -f "$prefix/lib/libpng.a" ]; then
+        cp -f "$prefix/lib/libpng.a" "$prefix/lib/libpng16.a"
+    fi
 fi
 
 # 3. libjpeg-turbo 3.0.3
@@ -286,8 +289,20 @@ if [ ! -f "$prefix/lib/libcairo.a" ]; then
         -Dtests=disabled \
         -Dtee=disabled \
         -Ddwrite=disabled
-    ninja -C "$work/build/cairo-obj" -j"$jobs"
-    ninja -C "$work/build/cairo-obj" install
+    ninja -C "$work/build/cairo-obj" -j"$jobs" src/libcairo.a
+    mkdir -p "$prefix/include/cairo" "$prefix/lib/pkgconfig"
+    cp -f "$work/build/cairo-obj/src/libcairo.a" "$prefix/lib/libcairo.a"
+    cp -f "$work/build/cairo-1.18.0/src/cairo.h" \
+          "$work/build/cairo-1.18.0/src/cairo-deprecated.h" \
+          "$work/build/cairo-1.18.0/src/cairo-ft.h" \
+          "$work/build/cairo-1.18.0/src/cairo-pdf.h" \
+          "$work/build/cairo-1.18.0/src/cairo-ps.h" \
+          "$work/build/cairo-1.18.0/src/cairo-script.h" \
+          "$work/build/cairo-1.18.0/src/cairo-svg.h" \
+          "$work/build/cairo-1.18.0/src/cairo-version.h" \
+          "$work/build/cairo-obj/src/cairo-features.h" \
+          "$prefix/include/cairo/"
+    cp -f "$work/build/cairo-obj/meson-private/cairo"*.pc "$prefix/lib/pkgconfig/" 2>/dev/null || true
 fi
 
 # 9. libxml2 2.12.7
