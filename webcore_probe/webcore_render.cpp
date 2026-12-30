@@ -19,6 +19,7 @@
 #include "RenderElement.h"
 #include "RenderView.h"
 #include "Settings.h"
+#include "SharedBuffer.h"
 
 #include <JavaScriptCore/InitializeThreading.h>
 #include <pal/SessionID.h>
@@ -209,10 +210,9 @@ bool wc_probe_run(
     }
 
     docLoader->writer().setMIMEType("text/html"_s);
-    docLoader->writer().setEncoding("utf-8"_s, true);
+    docLoader->writer().setEncoding("utf-8"_s, WebCore::DocumentWriter::IsEncodingUserChosen::Yes);
     docLoader->writer().begin(WTF::URL({ }, "https://chromilla.macos9.local/"_s));
-    docLoader->writer().addData(std::span<const uint8_t>(
-        reinterpret_cast<const uint8_t *>(kDemoHTML), std::strlen(kDemoHTML)));
+    docLoader->writer().addData(WebCore::SharedBuffer::create(kDemoHTML, std::strlen(kDemoHTML)));
     docLoader->writer().end();
 
     auto *doc = mainFrame->document();
@@ -224,9 +224,9 @@ bool wc_probe_run(
     std::string badgeText;
     std::string jsText;
     if (doc) {
-        if (auto *el = doc->getElementById("badge"_s))
+        if (auto *el = doc->getElementById(AtomString("badge"_s)))
             badgeText = el->textContent().utf8().data();
-        if (auto *el = doc->getElementById("js-status"_s))
+        if (auto *el = doc->getElementById(AtomString("js-status"_s)))
             jsText = el->textContent().utf8().data();
     }
     bool js_ok = (badgeText == "WEBKIT LIVE" && jsText.find("sum=23") != std::string::npos);

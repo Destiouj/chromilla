@@ -223,11 +223,9 @@ int main()
     InitDialogs(nullptr);
     InitCursor();
 
-    os9_compat_init();
-
     ProbeUI ui;
     ui.log = std::fopen("WebCoreProbe.log", "w");
-    ui.http = os9_http_log_start(kHttpPort, "Chromilla Stage 3B WebCoreProbe");
+    ui.http = os9_http_log_start(kHttpPort);
 
     Rect wrect = {48, 32, static_cast<short>(48 + kWinH), static_cast<short>(32 + kWinW)};
     static unsigned char kTitle[] = "\pChromilla Stage 3B — WebCoreProbe (WebKit 2.44.4)";
