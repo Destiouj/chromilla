@@ -4,7 +4,7 @@
 
 option(CHROMILLA_BUILD_JSC "Build Stage 2 JavaScriptCore (CLoop) and JSCProbe" OFF)
 
-if(CHROMILLA_BUILD_JSC AND TARGET WTF AND EXISTS "${WEBKIT_ROOT}/Source/JavaScriptCore/Sources.txt")
+if((CHROMILLA_BUILD_JSC OR CHROMILLA_BUILD_WEBCORE) AND TARGET WTF AND EXISTS "${WEBKIT_ROOT}/Source/JavaScriptCore/Sources.txt")
     find_program(RUBY_EXECUTABLE ruby REQUIRED)
     find_program(PYTHON3_EXECUTABLE python3 REQUIRED)
     find_program(PERL_EXECUTABLE perl REQUIRED)
