@@ -919,7 +919,6 @@ if(TARGET PAL AND TARGET JavaScriptCore AND EXISTS "${WEBKIT_ROOT}/Source/WebCor
         -std=gnu++20
         -Os
         -mminimal-toc
-        -mlongcall
         -ffp-contract=off
         -fno-strict-aliasing
         -fno-exceptions
