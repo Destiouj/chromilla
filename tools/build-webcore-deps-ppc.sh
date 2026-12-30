@@ -74,11 +74,12 @@ strip = '$STRIP_PPC'
 pkg-config = 'pkg-config'
 
 [built-in options]
-c_args = ['-O2', '-I$OS9_INC', '-I$prefix/include', '-DCAIRO_NO_MUTEX=1']
+c_args = ['-O2', '-I$OS9_INC', '-I$prefix/include', '-DCAIRO_NO_MUTEX=1', '-Wno-incompatible-pointer-types']
 cpp_args = ['-O2', '-I$OS9_INC', '-I$prefix/include', '-DCAIRO_NO_MUTEX=1']
 c_link_args = ['-L$prefix/lib']
 cpp_link_args = ['-L$prefix/lib']
 default_library = 'static'
+b_staticpic = false
 
 [host_machine]
 system = 'none'
