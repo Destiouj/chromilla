@@ -565,7 +565,7 @@ if((CHROMILLA_BUILD_JSC OR CHROMILLA_BUILD_WEBCORE) AND TARGET WTF AND EXISTS "$
     )
     target_compile_options(JavaScriptCore PRIVATE ${JSC_COMMON_CXX_FLAGS})
     if(CHROMILLA_BUILD_WEBCORE)
-        target_compile_options(JavaScriptCore PRIVATE -Os -mminimal-toc)
+        target_compile_options(JavaScriptCore PRIVATE -Os -mminimal-toc -ffunction-sections -fdata-sections)
     endif()
     target_link_libraries(JavaScriptCore PUBLIC WTF os9compat)
 

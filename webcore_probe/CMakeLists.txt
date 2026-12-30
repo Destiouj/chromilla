@@ -38,6 +38,8 @@ if(TARGET WebCore AND TARGET JavaScriptCore AND TARGET PAL AND TARGET WTF)
         -std=gnu++20
         -Os
         -mminimal-toc
+        -ffunction-sections
+        -fdata-sections
         -fno-exceptions
         -fno-rtti
         -Wno-attributes

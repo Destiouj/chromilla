@@ -119,6 +119,8 @@ if(TARGET WTF AND EXISTS "${WEBKIT_ROOT}/Source/WebCore/PAL/pal/CMakeLists.txt")
         -std=gnu++20
         -Os
         -mminimal-toc
+        -ffunction-sections
+        -fdata-sections
         -fno-strict-aliasing
         -fno-exceptions
         -fno-rtti

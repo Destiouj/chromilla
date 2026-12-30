@@ -474,7 +474,7 @@ jobs:
           mkdir -p "$CCACHE_DIR"
           ulimit -s unlimited || ulimit -s 262144 || true
           ulimit -s
-          if ! ./build.sh webcore-probe -- -k 0; then
+          if ! ./build.sh webcore-probe -- -k 10; then
             echo "=== Link failed; checking sizes & capturing detailed gdb ld backtrace ==="
             ls -lh build/ppc-webcore/webcore/libWebCore.a build/ppc-webcore/jsc/libJavaScriptCore.a build/ppc-webcore/pal/libPAL.a build/ppc-webcore/wtf/libWTF.a || true
             echo "=== Section totals (powerpc-apple-macos-size -t) ==="

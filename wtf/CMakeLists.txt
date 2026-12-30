@@ -222,6 +222,9 @@ if(EXISTS "${WEBKIT_ROOT}/Source/WTF/wtf/PlatformOS.h")
             -Wno-sign-compare
             -include "${WTF_GEN_DIR}/cmakeconfig.h"
     )
+    if(CHROMILLA_BUILD_WEBCORE)
+        target_compile_options(WTF PRIVATE -Os -mminimal-toc -ffunction-sections -fdata-sections)
+    endif()
     target_link_directories(WTF PUBLIC "${ICU_PPC_ROOT}/lib")
     target_link_libraries(WTF PUBLIC os9compat icui18n icuuc icudata)
     message(STATUS "Chromilla Stage 1B: WTF target enabled (${WEBKIT_ROOT})")
