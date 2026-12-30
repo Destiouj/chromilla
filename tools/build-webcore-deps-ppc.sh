@@ -368,6 +368,8 @@ if [ ! -f "$prefix/lib/libsqlite3.a" ]; then
 #include <time.h>
 int nanosleep(const struct timespec *req, struct timespec *rem);
 SQLCFG
+        # Classic Mac OS 9 has no POSIX dotlock utimes(); avoid macro-colliding with <sys/time.h>.
+        sed -i 's/utimes(zLockFile, NULL);/(void)zLockFile;/' sqlite3.c
         "$CC_PPC" $BASE_CFLAGS -I. -c sqlite3.c -o sqlite3.o \
             -D_HAVE_SQLITE_CONFIG_H=1 \
             -DSQLITE_OS_UNIX=1 \
@@ -379,8 +381,7 @@ SQLCFG
             -DSQLITE_DEFAULT_MEMSTATUS=0 \
             -DSQLITE_DISABLE_LFS=1 \
             -DSQLITE_ENABLE_LOCKING_STYLE=0 \
-            -DSQLITE_NO_SYNC=1 \
-            '-Dutimes(p,t)=0'
+            -DSQLITE_NO_SYNC=1
         "$AR_PPC" rcs "$prefix/lib/libsqlite3.a" sqlite3.o
         "$RANLIB_PPC" "$prefix/lib/libsqlite3.a"
         cp -f sqlite3.h sqlite3ext.h "$prefix/include/"
