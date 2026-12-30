@@ -917,6 +917,7 @@ if(TARGET PAL AND TARGET JavaScriptCore AND EXISTS "${WEBKIT_ROOT}/Source/WebCor
     target_compile_options(WebCore PRIVATE
         -std=gnu++20
         -O2
+        -mminimal-toc
         -ffp-contract=off
         -fno-strict-aliasing
         -fno-exceptions
