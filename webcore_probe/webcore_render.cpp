@@ -30,6 +30,7 @@
 #include "ProcessWarming.h"
 #include "RenderElement.h"
 #include "RenderStyle.h"
+#include "RenderTreeUpdater.h"
 #include "RenderView.h"
 #include "ResolvedStyle.h"
 #include "ResourceError.h"
@@ -400,26 +401,33 @@ bool wc_probe_run(
     step("step 4b2-docstyle: Style::resolveForDocument(*doc)");
     if (auto *preDoc = mainFrame->document()) {
         auto docStyle = WebCore::Style::resolveForDocument(*preDoc);
-        auto &resolver = preDoc->styleScope().resolver();
-        WebCore::Style::ResolutionContext ctx { &docStyle, &docStyle, &docStyle, nullptr, false };
-        for (WebCore::Node *n = preDoc->documentElement(); n; n = WebCore::NodeTraversal::next(*n)) {
-            if (auto *el = dynamicDowncast<WebCore::Element>(n)) {
-                char ebuf[96];
-                std::snprintf(ebuf, sizeof(ebuf), "step 4b2-el: <%s#%s>",
-                              el->localName().string().utf8().data(),
-                              el->getIdAttribute().string().utf8().data());
-                step(ebuf);
-                (void)resolver.styleForElement(*el, ctx);
-            }
-        }
-        step("step 4b2-el: ALL elements styleForElement OK -> test TreeResolver");
+        step("step 4b2-rvstyle: renderView->setStyle(docStyle)");
+        if (auto *rv = preDoc->renderView())
+            rv->setStyle(WTFMove(docStyle));
+
+        step("step 4b2-tree: Style::TreeResolver::resolve()");
+        std::unique_ptr<WebCore::Style::Update> upd;
+        bool uqc = false;
         {
             WebCore::Style::TreeResolver tr(*preDoc);
-            auto upd = tr.resolve();
-            char tbuf[96];
-            std::snprintf(tbuf, sizeof(tbuf), "step 4b2-tree OK: size=%zu unresolvedQC=%d",
-                          upd ? upd->size() : 0, tr.hasUnresolvedQueryContainers() ? 1 : 0);
-            step(tbuf);
+            upd = tr.resolve();
+            uqc = tr.hasUnresolvedQueryContainers();
+        }
+        char tbuf[128];
+        std::snprintf(tbuf, sizeof(tbuf), "step 4b2-tree OK: size=%lu unresolvedQC=%d rv=%p",
+                      static_cast<unsigned long>(upd ? upd->size() : 0),
+                      uqc ? 1 : 0,
+                      static_cast<void *>(preDoc->renderView()));
+        step(tbuf);
+
+        if (upd) {
+            step("step 4b2-rtu: RenderTreeUpdater::commit()");
+            {
+                WebCore::Style::PostResolutionCallbackDisabler disabler(*preDoc);
+                WebCore::RenderTreeUpdater rtu(*preDoc, disabler);
+                rtu.commit(WTFMove(upd));
+            }
+            step("step 4b2-rtu OK!");
         }
         if (auto *de = preDoc->documentElement())
             de->invalidateStyleForSubtree();
