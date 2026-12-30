@@ -76,6 +76,7 @@ if(TARGET WebCore AND TARGET JavaScriptCore AND TARGET PAL AND TARGET WTF)
         JavaScriptCore
         WTF
         -Wl,--end-group
+        os9net
         "${ICU_PPC_ROOT}/lib/libicui18n.a"
         "${ICU_PPC_ROOT}/lib/libicuuc.a"
         "${ICU_PPC_ROOT}/lib/libicudata.a"

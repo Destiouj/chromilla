@@ -658,6 +658,7 @@ if(TARGET PAL AND TARGET JavaScriptCore AND EXISTS "${WEBKIT_ROOT}/Source/WebCor
         "${CMAKE_CURRENT_SOURCE_DIR}/os9/fonts/SimpleFontDataOS9.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/os9/fonts/GlyphPageTreeNodeOS9.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/os9/network/NetworkOS9.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/os9/network/OS9LoaderStrategy.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/os9/platform/PlatformOS9.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/os9/platform/PlatformStubsOS9.cpp"
     )
@@ -891,6 +892,18 @@ if(TARGET PAL AND TARGET JavaScriptCore AND EXISTS "${WEBKIT_ROOT}/Source/WebCor
         "${CMAKE_SOURCE_DIR}/compat/os9/include"
     )
 
+    add_library(os9net STATIC
+        "${CMAKE_CURRENT_SOURCE_DIR}/os9/network/os9_net.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/os9/network/os9_blocklist.c"
+    )
+    target_include_directories(os9net PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}/os9/network"
+        "${WEBCORE_DEPS_PPC_ROOT}/include"
+        "${CMAKE_SOURCE_DIR}/compat/os9/include"
+    )
+    target_compile_options(os9net PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter)
+    target_link_libraries(os9net PUBLIC os9compat)
+
     add_library(WebCore STATIC ${WEBCORE_SOURCES})
     add_dependencies(WebCore WTF PAL JSCGenerated WebCoreDerivedSources)
     target_compile_features(WebCore PUBLIC cxx_std_20)
@@ -946,7 +959,7 @@ if(TARGET PAL AND TARGET JavaScriptCore AND EXISTS "${WEBKIT_ROOT}/Source/WebCor
         "SHELL:-include ${CMAKE_BINARY_DIR}/wtf/derived/cmakeconfig.h"
         "SHELL:-include ${CMAKE_SOURCE_DIR}/webcore/webcore_config.h"
     )
-    target_link_libraries(WebCore INTERFACE PAL JavaScriptCore WTF os9compat)
+    target_link_libraries(WebCore INTERFACE PAL JavaScriptCore WTF os9net os9compat)
 
     list(LENGTH WEBCORE_IDL_ABS _idl_count)
     list(LENGTH WEBCORE_SOURCES _wc_tu_count)

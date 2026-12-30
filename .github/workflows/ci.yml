@@ -484,75 +484,59 @@ jobs:
           chmod +x tools/*.sh tools/*.py toolchain/*.sh build.sh
           tools/fetch-webkit.sh
           tools/apply-webkit-patches.sh
-      - name: Build Stage 3B (libPAL.a + libWebCore.a + WebCoreProbe PEF)
+      - name: Build Stage 3B + Stage 4 (libPAL.a + libWebCore.a + WebCoreProbe + Chromilla PEF)
         run: |
           export RETRO68="$HOME/.local/opt/retro68"
           export ICU_PPC="$HOME/.local/opt/icu-ppc"
           export WEBCORE_DEPS_PPC="$HOME/.local/opt/webcore-deps-ppc"
           mkdir -p "$CCACHE_DIR"
           ulimit -s unlimited || ulimit -s 262144 || true
-          ulimit -s
-          if ! ./build.sh webcore-probe -- -k 10; then
-            echo "=== Link failed; checking sizes & capturing detailed gdb ld backtrace ==="
-            ls -lh build/ppc-webcore/webcore/libWebCore.a build/ppc-webcore/jsc/libJavaScriptCore.a build/ppc-webcore/pal/libPAL.a build/ppc-webcore/wtf/libWTF.a || true
-            echo "=== Section totals (powerpc-apple-macos-size -t) ==="
-            for lib in build/ppc-webcore/webcore/libWebCore.a build/ppc-webcore/jsc/libJavaScriptCore.a build/ppc-webcore/pal/libPAL.a build/ppc-webcore/wtf/libWTF.a "$ICU_PPC/lib/libicui18n.a" "$ICU_PPC/lib/libicuuc.a" "$WEBCORE_DEPS_PPC/lib/libcairo.a" "$WEBCORE_DEPS_PPC/lib/libharfbuzz.a" "$WEBCORE_DEPS_PPC/lib/libfreetype.a"; do
-              printf "%-45s " "$(basename "$lib")"
-              "$RETRO68/bin/powerpc-apple-macos-size" -t "$lib" 2>/dev/null | tail -n 1 || true
-            done
-            echo "=== Top 20 largest .obj in libWebCore.a ==="
-            "$RETRO68/bin/powerpc-apple-macos-size" build/ppc-webcore/webcore/libWebCore.a 2>/dev/null | sort -k1 -nr | head -n 20 || true
-            RAW_CMD=$(ninja -C build/ppc-webcore -n -v webcore_probe/WebCoreProbe.xcoff | grep powerpc-apple-macos-g++ | tail -n 1)
-            CLEAN_CMD=$(echo "$RAW_CMD" | sed 's/^\[[^]]*\] : && //; s/ && :$//')
-            LD_BIN="$RETRO68/powerpc-apple-macos/bin/ld"
-            (cd build/ppc-webcore && eval "$CLEAN_CMD -###" 2> /tmp/ld_hash.txt) || true
-            LD_ARGS=$(python3 -c 'import shlex; lines=open("/tmp/ld_hash.txt").read().splitlines(); m=[shlex.split(l.strip())[1:] for l in lines if "collect2" in l]; print(" ".join(shlex.quote(t) for t in (m[-1] if m else [])))')
-            echo "=== gdb ld backtrace & variables ==="
-            (cd build/ppc-webcore && eval "gdb -batch -ex 'set pagination off' -ex run -ex 'bt 10' -ex 'p sec' -ex 'p *sec' -ex 'frame 1' -ex 'info locals' -ex 'info args' -ex 'frame 2' -ex 'info locals' --args $LD_BIN $LD_ARGS" 2>&1 | tail -n 120) || true
-            echo "=== Print total .pr size via ld --print-gc-sections / -Map ==="
-            (cd build/ppc-webcore && eval "gdb -batch -ex 'set pagination off' -ex 'b bfd_xcoff_size_stubs' -ex run -ex 'p info->output_bfd->sections->size' -ex 'p ((asection*)info->output_bfd->sections)->name' -ex 'p ((asection*)info->output_bfd->sections)->next->name' -ex 'p ((asection*)info->output_bfd->sections)->next->size' --args $LD_BIN $LD_ARGS" 2>&1 | tail -n 40) || true
-            ccache -s
-            exit 1
-          fi
-          echo "=== Verify weak XTY_CM .bss TOC pointers in WebCoreProbe.xcoff ==="
+          ./build.sh webcore-probe -- -k 4
+          echo "=== Verify weak XTY_CM .bss TOC pointers in WebCoreProbe.xcoff & Chromilla.xcoff ==="
           python3 - <<'PY'
           import struct, subprocess
-          xcoff = "build/ppc-webcore/webcore_probe/WebCoreProbe.xcoff"
-          nm = subprocess.check_output(["/home/runner/.local/opt/retro68/bin/powerpc-apple-macos-nm", "-n", xcoff], text=True, errors="replace")
-          syms = {}
-          for line in nm.splitlines():
-              p = line.split()
-              if len(p) >= 3:
-                  syms[p[2]] = (int(p[0], 16), p[1])
-          guard_name = "_ZGVZN7WebCore22FontDataCacheKeyTraits10emptyValueEvE3key"
-          key_name = "_ZZN7WebCore22FontDataCacheKeyTraits10emptyValueEvE3key"
-          scount_name = "_ZN7WebCore9GlyphPage7s_countE"
-          for n in (guard_name, key_name, scount_name):
-              print(f"  nm {n} = 0x{syms[n][0]:08x} ({syms[n][1]})")
-          data = open(xcoff, "rb").read()
-          f_magic, f_nscns, _, _, _, f_opthdr, _ = struct.unpack_from(">HHIIIHH", data, 0)
-          secs = {}
-          off = 20 + f_opthdr
-          for _ in range(f_nscns):
-              name, _, vaddr, size, scnptr, *_ = struct.unpack_from(">8sIIIIIIHHI", data, off)
-              secs[name.rstrip(b"\0").decode("latin1")] = (vaddr, size, scnptr)
-              off += 40
-          dv, ds, dp = secs[".data"]
-          lv, ls, lp = secs[".loader"]
-          _, l_nsyms, l_nreloc = struct.unpack_from(">III", data, lp)
-          rel_base = lp + 32 + l_nsyms * 24
-          bss_refs = {}
-          for i in range(l_nreloc):
-              l_vaddr, l_symndx, l_rtype, l_rsecnm = struct.unpack_from(">IiHH", data, rel_base + i * 12)
-              if l_symndx == 2 and l_rsecnm == 2 and dv <= l_vaddr < dv + ds:
-                  cur = struct.unpack_from(">I", data, dp + (l_vaddr - dv))[0]
-                  bss_refs[cur] = bss_refs.get(cur, 0) + 1
-          g_addr, k_addr, s_addr = syms[guard_name][0], syms[key_name][0], syms[scount_name][0]
-          print(f"  .bss reloc refs: guard(0x{g_addr:08x})={bss_refs.get(g_addr,0)}, key(0x{k_addr:08x})={bss_refs.get(k_addr,0)}, s_count(0x{s_addr:08x})={bss_refs.get(s_addr,0)}")
-          assert bss_refs.get(g_addr, 0) >= 1, f"Missing exact .bss reloc for guard 0x{g_addr:08x}"
-          assert bss_refs.get(k_addr, 0) >= 1, f"Missing exact .bss reloc for key 0x{k_addr:08x}"
-          assert bss_refs.get(s_addr, 0) >= 1, f"Missing exact .bss reloc for s_count 0x{s_addr:08x}"
-          print("  PASS: weak XTY_CM .bss relocations point to exact symbol addresses (not +sizeof)!")
+          for xcoff in (
+              "build/ppc-webcore/webcore_probe/WebCoreProbe.xcoff",
+              "build/ppc-webcore/browser/Chromilla.xcoff",
+          ):
+              print(f"Checking {xcoff}...")
+              nm = subprocess.check_output(["/home/runner/.local/opt/retro68/bin/powerpc-apple-macos-nm", "-n", xcoff], text=True, errors="replace")
+              syms = {}
+              for line in nm.splitlines():
+                  p = line.split()
+                  if len(p) >= 3:
+                      syms[p[2]] = (int(p[0], 16), p[1])
+              guard_name = "_ZGVZN7WebCore22FontDataCacheKeyTraits10emptyValueEvE3key"
+              key_name = "_ZZN7WebCore22FontDataCacheKeyTraits10emptyValueEvE3key"
+              scount_name = "_ZN7WebCore9GlyphPage7s_countE"
+              for n in (guard_name, key_name, scount_name):
+                  print(f"  nm {n} = 0x{syms[n][0]:08x} ({syms[n][1]})")
+              data = open(xcoff, "rb").read()
+              f_magic, f_nscns, _, _, _, f_opthdr, _ = struct.unpack_from(">HHIIIHH", data, 0)
+              secs = {}
+              off = 20 + f_opthdr
+              for _ in range(f_nscns):
+                  name, _, vaddr, size, scnptr, *_ = struct.unpack_from(">8sIIIIIIHHI", data, off)
+                  secs[name.rstrip(b"\0").decode("latin1")] = (vaddr, size, scnptr)
+                  off += 40
+              tv, ts, _ = secs[".text"]
+              dv, ds, dp = secs[".data"]
+              lv, ls, lp = secs[".loader"]
+              print(f"  .text={ts/1048576:.2f} MB, .data={ds/1048576:.2f} MB")
+              _, l_nsyms, l_nreloc = struct.unpack_from(">III", data, lp)
+              rel_base = lp + 32 + l_nsyms * 24
+              bss_refs = {}
+              for i in range(l_nreloc):
+                  l_vaddr, l_symndx, l_rtype, l_rsecnm = struct.unpack_from(">IiHH", data, rel_base + i * 12)
+                  if l_symndx == 2 and l_rsecnm == 2 and dv <= l_vaddr < dv + ds:
+                      cur = struct.unpack_from(">I", data, dp + (l_vaddr - dv))[0]
+                      bss_refs[cur] = bss_refs.get(cur, 0) + 1
+              g_addr, k_addr, s_addr = syms[guard_name][0], syms[key_name][0], syms[scount_name][0]
+              print(f"  .bss reloc refs: guard(0x{g_addr:08x})={bss_refs.get(g_addr,0)}, key(0x{k_addr:08x})={bss_refs.get(k_addr,0)}, s_count(0x{s_addr:08x})={bss_refs.get(s_addr,0)}")
+              assert bss_refs.get(g_addr, 0) >= 1, f"Missing exact .bss reloc for guard 0x{g_addr:08x}"
+              assert bss_refs.get(k_addr, 0) >= 1, f"Missing exact .bss reloc for key 0x{k_addr:08x}"
+              assert bss_refs.get(s_addr, 0) >= 1, f"Missing exact .bss reloc for s_count 0x{s_addr:08x}"
+              print(f"  PASS: {xcoff} weak XTY_CM .bss relocations verified!")
           PY
           ccache -s
       - name: Save WebCore ccache (always, even on partial compile)
@@ -571,6 +555,38 @@ jobs:
             build/ppc-webcore/webcore_probe/WebCoreProbe.APPL
             ~/.local/opt/webcore-deps-ppc/share/fonts/DejaVuSans.ttf
             ~/.local/opt/icu-ppc/share/icu/icudt74b.dat
+      - name: Upload Stage 4 Chromilla Browser artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: chromilla-stage4-browser-ppc
+          path: |
+            build/ppc-webcore/browser/Chromilla.bin
+            build/ppc-webcore/browser/Chromilla.dsk
+            build/ppc-webcore/browser/Chromilla.APPL
+            ~/.local/opt/webcore-deps-ppc/share/fonts/DejaVuSans.ttf
+            ~/.local/opt/icu-ppc/share/icu/icudt74b.dat
+      - name: Publish pre-release v0.6.0-stage4
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v0.6.0-stage4"
+          NOTES="Stage 4: Interactive Chromilla Classic Mac OS 9 Web Browser (WebKitGTK 2.44.4 HTML5/CSS3/JSC ES2023 CLoop + Cairo/HarfBuzz + Open Transport/Mbed TLS 3.6 HTTP/HTTPS + CookieJar + Milla-compatible AuBL Ad Blocker) from commit ${{ github.sha }}."
+          ASSETS="build/ppc-webcore/browser/Chromilla.bin build/ppc-webcore/browser/Chromilla.dsk"
+          if [ -f "$HOME/.local/opt/webcore-deps-ppc/share/fonts/DejaVuSans.ttf" ]; then
+            ASSETS="$ASSETS $HOME/.local/opt/webcore-deps-ppc/share/fonts/DejaVuSans.ttf"
+          fi
+          if [ -f "$HOME/.local/opt/icu-ppc/share/icu/icudt74b.dat" ]; then
+            ASSETS="$ASSETS $HOME/.local/opt/icu-ppc/share/icu/icudt74b.dat"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" $ASSETS --clobber
+          else
+            gh release create "$TAG" $ASSETS \
+              --prerelease \
+              --title "Chromilla Stage 4 — Interactive Classic Mac OS 9 Web Browser (WebKit 2.44.4)" \
+              --notes "$NOTES"
+          fi
       - name: Publish pre-release v0.5.0-stage3b
         if: github.ref == 'refs/heads/main'
         env:

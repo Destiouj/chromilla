@@ -18,11 +18,10 @@
 #include "GraphicsContextCairo.h"
 #include "IntRect.h"
 #include "IntSize.h"
-#include "LoaderStrategy.h"
 #include "LocalFrame.h"
 #include "LocalFrameView.h"
-#include "MediaStrategy.h"
 #include "NodeTraversal.h"
+#include "OS9LoaderStrategy.h"
 #include "Page.h"
 #include "PageConfiguration.h"
 #include "PlatformStrategies.h"
@@ -58,121 +57,6 @@
 #include <cairo.h>
 #include <cstdio>
 #include <cstring>
-
-namespace {
-
-class OS9LoaderStrategy final : public WebCore::LoaderStrategy {
-public:
-    void loadResource(WebCore::LocalFrame&, WebCore::CachedResource&, WebCore::ResourceRequest&&, const WebCore::ResourceLoaderOptions&, WTF::CompletionHandler<void(WTF::RefPtr<WebCore::SubresourceLoader>&&)>&& completionHandler) final
-    {
-        completionHandler(nullptr);
-    }
-    void loadResourceSynchronously(WebCore::FrameLoader&, WebCore::ResourceLoaderIdentifier, const WebCore::ResourceRequest& request, WebCore::ClientCredentialPolicy, const WebCore::FetchOptions&, const WebCore::HTTPHeaderMap&, WebCore::ResourceError& error, WebCore::ResourceResponse&, WTF::Vector<uint8_t>&) final
-    {
-        error = WebCore::ResourceError("OS9Loader"_s, -1, request.url(), "Offline probe"_s);
-    }
-    void pageLoadCompleted(WebCore::Page&) final { }
-    void browsingContextRemoved(WebCore::LocalFrame&) final { }
-    void remove(WebCore::ResourceLoader*) final { }
-    void setDefersLoading(WebCore::ResourceLoader&, bool) final { }
-    void crossOriginRedirectReceived(WebCore::ResourceLoader*, const WTF::URL&) final { }
-    void servePendingRequests(WebCore::ResourceLoadPriority) final { }
-    void suspendPendingRequests() final { }
-    void resumePendingRequests() final { }
-    void startPingLoad(WebCore::LocalFrame&, WebCore::ResourceRequest&, const WebCore::HTTPHeaderMap&, const WebCore::FetchOptions&, WebCore::ContentSecurityPolicyImposition, PingLoadCompletionHandler&& completionHandler) final
-    {
-        if (completionHandler)
-            completionHandler({ }, { });
-    }
-    void preconnectTo(WebCore::FrameLoader&, const WTF::URL&, WebCore::StoredCredentialsPolicy, ShouldPreconnectAsFirstParty, PreconnectCompletionHandler&& completionHandler) final
-    {
-        if (completionHandler)
-            completionHandler({ });
-    }
-    void setCaptureExtraNetworkLoadMetricsEnabled(bool) final { }
-    bool isOnLine() const final { return true; }
-    void addOnlineStateChangeListener(WTF::Function<void(bool)>&&) final { }
-    void isResourceLoadFinished(WebCore::CachedResource&, WTF::CompletionHandler<void(bool)>&& callback) final
-    {
-        callback(true);
-    }
-};
-
-class OS9MediaStrategy final : public WebCore::MediaStrategy {
-public:
-    OS9MediaStrategy() = default;
-    ~OS9MediaStrategy() final = default;
-};
-
-class OS9BlobRegistry final : public WebCore::BlobRegistry {
-public:
-    void registerInternalFileBlobURL(const WTF::URL& url, WTF::Ref<WebCore::BlobDataFileReference>&& ref, const WTF::String&, const WTF::String& contentType) final
-    {
-        m_impl.registerInternalFileBlobURL(url, WTFMove(ref), contentType);
-    }
-    void registerInternalBlobURL(const WTF::URL& url, WTF::Vector<WebCore::BlobPart>&& parts, const WTF::String& contentType) final
-    {
-        m_impl.registerInternalBlobURL(url, WTFMove(parts), contentType);
-    }
-    void registerBlobURL(const WTF::URL& url, const WTF::URL& srcURL, const WebCore::PolicyContainer& policy, const std::optional<WebCore::SecurityOriginData>& topOrigin) final
-    {
-        m_impl.registerBlobURL(url, srcURL, policy, topOrigin);
-    }
-    void registerInternalBlobURLOptionallyFileBacked(const WTF::URL& url, const WTF::URL& srcURL, WTF::RefPtr<WebCore::BlobDataFileReference>&& ref, const WTF::String& contentType) final
-    {
-        m_impl.registerInternalBlobURLOptionallyFileBacked(url, srcURL, WTFMove(ref), contentType, { });
-    }
-    void registerInternalBlobURLForSlice(const WTF::URL& url, const WTF::URL& srcURL, long long start, long long end, const WTF::String& contentType) final
-    {
-        m_impl.registerInternalBlobURLForSlice(url, srcURL, start, end, contentType);
-    }
-    void unregisterBlobURL(const WTF::URL& url, const std::optional<WebCore::SecurityOriginData>& topOrigin) final
-    {
-        m_impl.unregisterBlobURL(url, topOrigin);
-    }
-    void registerBlobURLHandle(const WTF::URL& url, const std::optional<WebCore::SecurityOriginData>& topOrigin) final
-    {
-        m_impl.registerBlobURLHandle(url, topOrigin);
-    }
-    void unregisterBlobURLHandle(const WTF::URL& url, const std::optional<WebCore::SecurityOriginData>& topOrigin) final
-    {
-        m_impl.unregisterBlobURLHandle(url, topOrigin);
-    }
-    unsigned long long blobSize(const WTF::URL& url) final
-    {
-        return m_impl.blobSize(url);
-    }
-    void writeBlobsToTemporaryFilesForIndexedDB(const WTF::Vector<WTF::String>&, WTF::CompletionHandler<void(WTF::Vector<WTF::String>&&)>&& completionHandler) final
-    {
-        completionHandler({ });
-    }
-    WebCore::BlobRegistryImpl* blobRegistryImpl() final { return &m_impl; }
-
-private:
-    WebCore::BlobRegistryImpl m_impl;
-};
-
-class OS9PlatformStrategies final : public WebCore::PlatformStrategies {
-    friend class WTF::NeverDestroyed<OS9PlatformStrategies>;
-public:
-    static void initialize()
-    {
-        static WTF::NeverDestroyed<OS9PlatformStrategies> strategies;
-        WebCore::setPlatformStrategies(&strategies.get());
-    }
-
-private:
-    WebCore::LoaderStrategy* createLoaderStrategy() final { return &m_loaderStrategy; }
-    WebCore::PasteboardStrategy* createPasteboardStrategy() final { return nullptr; }
-    WebCore::MediaStrategy* createMediaStrategy() final { return &m_mediaStrategy; }
-    WebCore::BlobRegistry* createBlobRegistry() final { return &m_blobRegistry; }
-
-    OS9LoaderStrategy m_loaderStrategy;
-    OS9MediaStrategy m_mediaStrategy;
-    OS9BlobRegistry m_blobRegistry;
-};
-
-} // namespace
 
 static const char kDemoHTML[] = R"HTML(<!DOCTYPE html>
 <html lang="en">
@@ -321,7 +205,7 @@ bool wc_probe_run(
 
     step("step 2b: WebCore::ProcessWarming::initializeNames() + PlatformStrategies");
     WebCore::ProcessWarming::initializeNames();
-    OS9PlatformStrategies::initialize();
+    WebCore::initializeOS9PlatformStrategies();
     add_check("webcore-init-names", true, "WTF + JSC + WebCore names & PlatformStrategies initialized");
 
     step("step 3a: pageConfigurationWithEmptyClients");

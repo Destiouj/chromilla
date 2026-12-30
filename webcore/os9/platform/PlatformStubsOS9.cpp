@@ -40,6 +40,7 @@ int saturatedDifference<int>(int a, int b)
 #include "Element.h"
 #include "GraphicsLayer.h"
 #include "NetworkStorageSession.h"
+#include "OS9LoaderStrategy.h"
 #include "Pasteboard.h"
 #include "PasteboardContext.h"
 #include "PlatformKeyboardEvent.h"
@@ -56,7 +57,9 @@ int saturatedDifference<int>(int a, int b)
 #include <wtf/NeverDestroyed.h>
 #include <wtf/persistence/PersistentDecoder.h>
 #include <wtf/persistence/PersistentEncoder.h>
+#include <wtf/text/StringBuilder.h>
 
+#include <cstdlib>
 #include <cstring>
 
 namespace WTF {
@@ -235,37 +238,241 @@ void SynchronousLoaderClient::didReceiveAuthenticationChallenge(ResourceHandle* 
         handle->receivedRequestToContinueWithoutCredential(challenge);
 }
 
-/* --- NetworkStorageSession minimal cookie stubs --- */
+/* --- In-memory CookieJar + NetworkStorageSession --- */
 
-void NetworkStorageSession::setCookie(const Cookie&) { }
+namespace {
 
-void NetworkStorageSession::setCookiesFromDOM(const URL&, const SameSiteInfo&, const URL&, std::optional<FrameIdentifier>, std::optional<PageIdentifier>, ApplyTrackingPrevention, const String&, ShouldRelaxThirdPartyCookieBlocking) const
+struct StoredCookie {
+    String name;
+    String value;
+    String domain; /* lower-case, without leading dot */
+    String path;
+    bool hostOnly { true };
+    bool secure { false };
+    bool httpOnly { false };
+};
+
+static Vector<StoredCookie>& cookieStore()
 {
+    static NeverDestroyed<Vector<StoredCookie>> store;
+    return store.get();
 }
 
-void NetworkStorageSession::deleteCookie(const URL&, const String&, CompletionHandler<void()>&& completionHandler) const
+static bool domainMatches(const String& reqHost, const StoredCookie& c)
 {
+    if (reqHost == c.domain)
+        return true;
+    if (c.hostOnly)
+        return false;
+    if (reqHost.length() <= c.domain.length())
+        return false;
+    return reqHost.endsWith(c.domain) && reqHost[reqHost.length() - c.domain.length() - 1] == '.';
+}
+
+static bool pathMatches(const String& reqPath, const String& cookiePath)
+{
+    if (cookiePath.isEmpty() || cookiePath == "/"_s)
+        return true;
+    if (reqPath == cookiePath)
+        return true;
+    if (!reqPath.startsWith(cookiePath))
+        return false;
+    return cookiePath.endsWith('/') || reqPath[cookiePath.length()] == '/';
+}
+
+static void upsertCookie(StoredCookie&& incoming, bool expired)
+{
+    auto& store = cookieStore();
+    for (size_t i = 0; i < store.size(); ++i) {
+        if (store[i].name == incoming.name && store[i].domain == incoming.domain && store[i].path == incoming.path) {
+            if (expired) {
+                store.remove(i);
+            } else {
+                store[i] = WTFMove(incoming);
+            }
+            return;
+        }
+    }
+    if (!expired) {
+        if (store.size() >= 512)
+            store.remove(0);
+        store.append(WTFMove(incoming));
+    }
+}
+
+static void parseAndStoreCookie(const URL& url, const String& header, bool fromDOM)
+{
+    if (!url.isValid() || header.isEmpty())
+        return;
+    String host = url.host().toString().convertToASCIILowercase();
+    if (host.isEmpty())
+        return;
+
+    auto parts = header.split(';');
+    if (parts.isEmpty())
+        return;
+    String nv = parts[0].stripWhiteSpace();
+    auto eq = nv.find('=');
+    if (eq == notFound || eq == 0)
+        return;
+
+    StoredCookie c;
+    c.name = nv.left(eq).stripWhiteSpace();
+    c.value = nv.substring(eq + 1).stripWhiteSpace();
+    c.domain = host;
+    c.path = "/"_s;
+    c.hostOnly = true;
+    bool expired = false;
+
+    for (size_t i = 1; i < parts.size(); ++i) {
+        String attr = parts[i].stripWhiteSpace();
+        if (attr.isEmpty())
+            continue;
+        auto aeq = attr.find('=');
+        String k = (aeq == notFound ? attr : attr.left(aeq)).stripWhiteSpace().convertToASCIILowercase();
+        String v = (aeq == notFound ? emptyString() : attr.substring(aeq + 1)).stripWhiteSpace();
+        if (k == "domain"_s && !v.isEmpty()) {
+            String dom = v.convertToASCIILowercase();
+            while (dom.startsWith('.'))
+                dom = dom.substring(1);
+            if (!dom.isEmpty() && (host == dom || (host.endsWith(dom) && host[host.length() - dom.length() - 1] == '.'))) {
+                c.domain = dom;
+                c.hostOnly = false;
+            }
+        } else if (k == "path"_s && !v.isEmpty() && v.startsWith('/')) {
+            c.path = v;
+        } else if (k == "secure"_s) {
+            c.secure = true;
+        } else if (k == "httponly"_s && !fromDOM) {
+            c.httpOnly = true;
+        } else if (k == "max-age"_s) {
+            long long ma = std::strtoll(v.utf8().data(), nullptr, 10);
+            if (ma <= 0)
+                expired = true;
+        }
+    }
+    upsertCookie(WTFMove(c), expired);
+}
+
+} // namespace
+
+String os9CookieHeaderForURL(const URL& url, bool includeHttpOnly)
+{
+    if (!url.isValid())
+        return emptyString();
+    String host = url.host().toString().convertToASCIILowercase();
+    String path = url.path().toString();
+    if (path.isEmpty())
+        path = "/"_s;
+    bool isSecure = url.protocolIs("https"_s);
+
+    StringBuilder sb;
+    for (const auto& c : cookieStore()) {
+        if (c.secure && !isSecure)
+            continue;
+        if (c.httpOnly && !includeHttpOnly)
+            continue;
+        if (!domainMatches(host, c) || !pathMatches(path, c.path))
+            continue;
+        if (!sb.isEmpty())
+            sb.append("; "_s);
+        sb.append(c.name, '=', c.value);
+    }
+    return sb.toString();
+}
+
+void os9StoreSetCookieHeader(const URL& url, const String& setCookieValue)
+{
+    parseAndStoreCookie(url, setCookieValue, false);
+}
+
+void os9SetCookieFromDOM(const URL& url, const String& cookieStr)
+{
+    parseAndStoreCookie(url, cookieStr, true);
+}
+
+void os9DeleteCookie(const URL& url, const String& name)
+{
+    String host = url.host().toString().convertToASCIILowercase();
+    auto& store = cookieStore();
+    store.removeAllMatching([&](const StoredCookie& c) {
+        return c.name == name && domainMatches(host, c);
+    });
+}
+
+void os9ClearAllCookies()
+{
+    cookieStore().clear();
+}
+
+void NetworkStorageSession::setCookie(const Cookie& cookie)
+{
+    StoredCookie c;
+    c.name = cookie.name;
+    c.value = cookie.value;
+    c.domain = cookie.domain.convertToASCIILowercase();
+    while (c.domain.startsWith('.')) {
+        c.domain = c.domain.substring(1);
+        c.hostOnly = false;
+    }
+    c.path = cookie.path.isEmpty() ? "/"_s : cookie.path;
+    c.secure = cookie.secure;
+    c.httpOnly = cookie.httpOnly;
+    upsertCookie(WTFMove(c), false);
+}
+
+void NetworkStorageSession::setCookiesFromDOM(const URL&, const SameSiteInfo&, const URL& url, std::optional<FrameIdentifier>, std::optional<PageIdentifier>, ApplyTrackingPrevention, const String& cookieString, ShouldRelaxThirdPartyCookieBlocking) const
+{
+    os9SetCookieFromDOM(url, cookieString);
+}
+
+void NetworkStorageSession::deleteCookie(const URL& url, const String& name, CompletionHandler<void()>&& completionHandler) const
+{
+    os9DeleteCookie(url, name);
     completionHandler();
 }
 
-void NetworkStorageSession::deleteCookiesForHostnames(const Vector<String>&, IncludeHttpOnlyCookies, ScriptWrittenCookiesOnly, CompletionHandler<void()>&& completionHandler)
+void NetworkStorageSession::deleteCookiesForHostnames(const Vector<String>& hostnames, IncludeHttpOnlyCookies, ScriptWrittenCookiesOnly, CompletionHandler<void()>&& completionHandler)
 {
+    auto& store = cookieStore();
+    for (const auto& h : hostnames) {
+        String low = h.convertToASCIILowercase();
+        store.removeAllMatching([&](const StoredCookie& c) {
+            return domainMatches(low, c);
+        });
+    }
     completionHandler();
 }
 
-bool NetworkStorageSession::getRawCookies(const URL&, const SameSiteInfo&, const URL&, std::optional<FrameIdentifier>, std::optional<PageIdentifier>, ApplyTrackingPrevention, ShouldRelaxThirdPartyCookieBlocking, Vector<Cookie>&) const
+bool NetworkStorageSession::getRawCookies(const URL&, const SameSiteInfo&, const URL& url, std::optional<FrameIdentifier>, std::optional<PageIdentifier>, ApplyTrackingPrevention, ShouldRelaxThirdPartyCookieBlocking, Vector<Cookie>& out) const
 {
+    String host = url.host().toString().convertToASCIILowercase();
+    String path = url.path().toString();
+    if (path.isEmpty())
+        path = "/"_s;
+    for (const auto& c : cookieStore()) {
+        if (domainMatches(host, c) && pathMatches(path, c.path)) {
+            Cookie wc;
+            wc.name = c.name;
+            wc.value = c.value;
+            wc.domain = c.domain;
+            wc.path = c.path;
+            wc.secure = c.secure;
+            wc.httpOnly = c.httpOnly;
+            out.append(WTFMove(wc));
+        }
+    }
     return true;
 }
 
-std::pair<String, bool> NetworkStorageSession::cookiesForDOM(const URL&, const SameSiteInfo&, const URL&, std::optional<FrameIdentifier>, std::optional<PageIdentifier>, IncludeSecureCookies, ApplyTrackingPrevention, ShouldRelaxThirdPartyCookieBlocking) const
+std::pair<String, bool> NetworkStorageSession::cookiesForDOM(const URL&, const SameSiteInfo&, const URL& url, std::optional<FrameIdentifier>, std::optional<PageIdentifier>, IncludeSecureCookies, ApplyTrackingPrevention, ShouldRelaxThirdPartyCookieBlocking) const
 {
-    return { emptyString(), false };
+    return { os9CookieHeaderForURL(url, false), false };
 }
 
-std::pair<String, bool> NetworkStorageSession::cookieRequestHeaderFieldValue(const URL&, const SameSiteInfo&, const URL&, std::optional<FrameIdentifier>, std::optional<PageIdentifier>, IncludeSecureCookies, ApplyTrackingPrevention, ShouldRelaxThirdPartyCookieBlocking) const
+std::pair<String, bool> NetworkStorageSession::cookieRequestHeaderFieldValue(const URL&, const SameSiteInfo&, const URL& url, std::optional<FrameIdentifier>, std::optional<PageIdentifier>, IncludeSecureCookies, ApplyTrackingPrevention, ShouldRelaxThirdPartyCookieBlocking) const
 {
-    return { emptyString(), false };
+    return { os9CookieHeaderForURL(url, true), false };
 }
 
 /* --- WebCrypto platform stubs (ENABLE_WEB_CRYPTO=0) --- */

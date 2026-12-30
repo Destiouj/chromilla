@@ -60,7 +60,7 @@ case "$mode" in
         cmake --build "$build_dir" "$@"
         ls -lh "$build_dir/cairo_probe/"
         ;;
-    webcore-gen|webcore|webcore-probe)
+    webcore-gen|webcore|webcore-probe|browser)
         shift || true
         . "$here/toolchain/find.sh"
         tc="$RETRO68/powerpc-apple-macos/cmake/retroppc.toolchain.cmake"
@@ -87,13 +87,16 @@ case "$mode" in
         elif [ "$mode" = "webcore" ]; then
             cmake --build "$build_dir" --target WebCore "$@"
             ls -lh "$build_dir/pal/libPAL.a" "$build_dir/webcore/libWebCore.a"
+        elif [ "$mode" = "browser" ]; then
+            cmake --build "$build_dir" --target Chromilla "$@"
+            ls -lh "$build_dir/browser/"
         else
             cmake --build "$build_dir" "$@"
-            ls -lh "$build_dir/pal/libPAL.a" "$build_dir/webcore/libWebCore.a" "$build_dir/webcore_probe/"
+            ls -lh "$build_dir/pal/libPAL.a" "$build_dir/webcore/libWebCore.a" "$build_dir/webcore_probe/" "$build_dir/browser/"
         fi
         ;;
     *)
-        echo "usage: $0 [ppc|jsc|cairo|webcore-gen|webcore|webcore-probe]" >&2
+        echo "usage: $0 [ppc|jsc|cairo|webcore-gen|webcore|webcore-probe|browser]" >&2
         exit 2
         ;;
 esac
