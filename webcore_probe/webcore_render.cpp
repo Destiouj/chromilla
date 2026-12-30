@@ -224,9 +224,9 @@ bool wc_probe_run(
     std::string badgeText;
     std::string jsText;
     if (doc) {
-        if (auto *el = doc->getElementById(AtomString("badge"_s)))
+        if (auto el = doc->getElementById(AtomString("badge"_s)))
             badgeText = el->textContent().utf8().data();
-        if (auto *el = doc->getElementById(AtomString("js-status"_s)))
+        if (auto el = doc->getElementById(AtomString("js-status"_s)))
             jsText = el->textContent().utf8().data();
     }
     bool js_ok = (badgeText == "WEBKIT LIVE" && jsText.find("sum=23") != std::string::npos);
