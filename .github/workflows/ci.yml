@@ -514,10 +514,34 @@ jobs:
             ccache -s
             exit 1
           fi
-          echo "=== Disassemble isEmptyValue & FontCache::expand ==="
-          "$RETRO68/bin/powerpc-apple-macos-objdump" -d --disassemble='._ZN3WTF27HashTraitsEmptyValueCheckerIN7WebCore22FontDataCacheKeyTraitsELb0EE12isEmptyValueINS1_16FontPlatformDataEEEbRKT_' build/ppc-webcore/webcore_probe/WebCoreProbe.xcoff 2>&1 | head -n 100 || true
-          "$RETRO68/bin/powerpc-apple-macos-objdump" -d --disassemble='._ZN3WTF9HashTableIN7WebCore16FontPlatformDataENS_12KeyValuePairIS2_NS_3RefINS1_4FontENS_12RawPtrTraitsIS5_EENS_21DefaultRefDerefTraitsIS5_EEEEEENS_24KeyValuePairKeyExtractorISB_EENS1_20FontDataCacheKeyHashENS_7HashMapIS2_SA_SE_NS1_22FontDataCacheKeyTraitsENS_10HashTraitsISA_EENS_15HashTableTraitsEE18KeyValuePairTraitsESG_E6expandEPSB_' build/ppc-webcore/webcore_probe/WebCoreProbe.xcoff 2>&1 | head -n 100 || true
-          "$RETRO68/bin/powerpc-apple-macos-objdump" -d --disassemble='._ZN3WTF9HashTableIN7WebCore16FontPlatformDataENS_12KeyValuePairIS2_NS_3RefINS1_4FontENS_12RawPtrTraitsIS5_EENS_21DefaultRefDerefTraitsIS5_EEEEEENS_24KeyValuePairKeyExtractorISB_EENS1_20FontDataCacheKeyHashENS_7HashMapIS2_SA_SE_NS1_22FontDataCacheKeyTraitsENS_10HashTraitsISA_EENS_15HashTableTraitsEE18KeyValuePairTraitsESG_E6rehashEjPSB_' build/ppc-webcore/webcore_probe/WebCoreProbe.xcoff 2>&1 | head -n 120 || true
+          echo "=== Inspect .bss / emptyValue / GlyphPage::s_count in WebCoreProbe.xcoff ==="
+          "$RETRO68/bin/powerpc-apple-macos-objdump" -h build/ppc-webcore/webcore_probe/WebCoreProbe.xcoff || true
+          "$RETRO68/bin/powerpc-apple-macos-objdump" -d --disassemble='._ZN7WebCore22FontDataCacheKeyTraits10emptyValueEv' build/ppc-webcore/webcore_probe/WebCoreProbe.xcoff 2>&1 | head -n 80 || true
+          "$RETRO68/bin/powerpc-apple-macos-nm" -n -S build/ppc-webcore/webcore_probe/WebCoreProbe.xcoff 2>/dev/null | grep -E '10emptyValueEv|GlyphPage7s_count' | head -n 40 || true
+          python3 - <<'PY'
+          import subprocess, collections
+          nm = subprocess.check_output(["/home/runner/.local/opt/retro68/bin/powerpc-apple-macos-nm", "-n", "build/ppc-webcore/webcore_probe/WebCoreProbe.xcoff"], text=True, errors="replace")
+          by_addr = collections.defaultdict(list)
+          bss_addrs = []
+          for line in nm.splitlines():
+              parts = line.split()
+              if len(parts) >= 3 and parts[1] in ("b", "B", "d", "D"):
+                  addr, typ, name = parts[0], parts[1], parts[2]
+                  by_addr[(typ.lower(), addr)].append((typ, name))
+                  if typ.lower() == "b":
+                      bss_addrs.append((addr, typ, name))
+          dups = [(k, v) for k, v in by_addr.items() if k[0] == "b" and len(set(n for _, n in v)) > 1]
+          print(f"Total bss symbols: {len(bss_addrs)}, duplicate-address bss slots: {len(dups)}")
+          for k, v in dups[:30]:
+              print("  DUP BSS:", k, v[:6])
+          for i, (addr, typ, name) in enumerate(bss_addrs):
+              if "emptyValue" in name or "s_count" in name:
+                  lo = max(0, i - 5)
+                  hi = min(len(bss_addrs), i + 6)
+                  print(f"--- Context around {name} ---")
+                  for a, t, n in bss_addrs[lo:hi]:
+                      print(f"  {a} {t} {n}")
+          PY
           ccache -s
       - name: Save WebCore ccache (always, even on partial compile)
         if: always()
