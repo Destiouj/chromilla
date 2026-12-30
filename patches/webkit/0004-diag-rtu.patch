@@ -12,40 +12,16 @@
  namespace WebCore {
  
  RenderTreeUpdater::Parent::Parent(ContainerNode& root)
-@@ -566,10 +571,19 @@
+@@ -566,6 +571,9 @@
  {
      ASSERT(!textNode.renderer());
  
 +#if OS(MACOS9)
-+    os9_wtf_trace("RTU: createTextRenderer start");
++    os9_wtf_trace("RTU: createTextRenderer");
 +#endif
      auto& renderTreePosition = this->renderTreePosition();
      auto textRenderer = textNode.createTextRenderer(renderTreePosition.parent().style());
-+#if OS(MACOS9)
-+    os9_wtf_trace("RTU: after textNode.createTextRenderer");
-+#endif
  
-     renderTreePosition.computeNextSibling(textNode);
-+#if OS(MACOS9)
-+    os9_wtf_trace("RTU: after computeNextSibling");
-+#endif
- 
-     if (!renderTreePosition.parent().isChildAllowed(*textRenderer, renderTreePosition.parent().style()))
-         return;
-@@ -589,7 +603,13 @@
-         return;
-     }
- 
-+#if OS(MACOS9)
-+    os9_wtf_trace("RTU: before text attach");
-+#endif
-     m_builder.attach(renderTreePosition.parent(), WTFMove(textRenderer), renderTreePosition.nextSibling());
-+#if OS(MACOS9)
-+    os9_wtf_trace("RTU: after text attach");
-+#endif
- 
-     auto* textManipulationController = m_document.textManipulationControllerIfExists();
-     if (UNLIKELY(textManipulationController))
 --- a/Source/WebCore/rendering/RenderText.cpp
 +++ b/Source/WebCore/rendering/RenderText.cpp
 @@ -79,6 +79,11 @@
@@ -60,75 +36,85 @@
  namespace WebCore {
  
  using namespace WTF::Unicode;
-@@ -302,6 +307,13 @@
- 
- void RenderText::initiateFontLoadingByAccessingGlyphDataAndComputeCanUseSimplifiedTextMeasuring(const String& textContent)
- {
-+#if OS(MACOS9)
-+    {
-+        char b[96];
-+        std::snprintf(b, sizeof(b), "RT: initFont len=%u is8=%d", textContent.length(), textContent.is8Bit() ? 1 : 0);
-+        os9_wtf_trace(b);
-+    }
-+#endif
-     auto& style = this->style();
-     auto& fontCascade = style.fontCascade();
-     // See webkit.org/b/252668
-@@ -316,7 +328,13 @@
+@@ -316,7 +321,21 @@
      }
  #endif
      auto whitespaceIsCollapsed = style.collapseWhiteSpace();
 +#if OS(MACOS9)
-+    os9_wtf_trace("RT: initFont before primaryFont");
++    {
++        char b[128];
++        std::snprintf(b, sizeof(b), "RT: pre-primaryFont fonts=%p fc=%u sz=%.1f f0=%s",
++            static_cast<const void*>(fontCascade.fonts()),
++            fontCascade.familyCount(),
++            static_cast<double>(fontCascade.size()),
++            fontCascade.familyCount() ? fontCascade.firstFamily().string().utf8().data() : "(none)");
++        os9_wtf_trace(b);
++    }
 +#endif
      auto& primaryFont = fontCascade.primaryFont();
 +#if OS(MACOS9)
-+    os9_wtf_trace("RT: initFont after primaryFont");
++    os9_wtf_trace("RT: after primaryFont");
 +#endif
      m_canUseSimplifiedTextMeasuring = *m_canUseSimplifiedTextMeasuring && !fontCascade.wordSpacing() && !fontCascade.letterSpacing() && !primaryFont.syntheticBoldOffset() && (&firstLineStyle() == &style || &fontCascade == &firstLineStyle().fontCascade());
  
      if (*m_canUseSimplifiedTextMeasuring) {
-@@ -331,12 +349,23 @@
-     auto mayHaveStrongDirectionalityContent = !textContent.is8Bit();
-     // FIXME: Pre-warm glyph loading in FontCascade with the most common range.
-     std::bitset<256> hasSeen;
-+#if OS(MACOS9)
-+    unsigned traceIdx = 0;
-+#endif
-     for (char32_t character : StringView(textContent).codePoints()) {
-         if (character < 256) {
-             if (hasSeen[character])
-                 continue;
-             hasSeen.set(character);
-         }
-+#if OS(MACOS9)
-+        if (traceIdx < 2 || character >= 0x80) {
-+            char b[64];
-+            std::snprintf(b, sizeof(b), "RT: glyph ch=0x%x", static_cast<unsigned>(character));
-+            os9_wtf_trace(b);
-+        }
-+        ++traceIdx;
-+#endif
-         auto glyphData = fontCascade.glyphDataForCharacter(character, false, fontVariant);
-         m_canUseSimplifiedTextMeasuring = *m_canUseSimplifiedTextMeasuring && WidthIterator::characterCanUseSimplifiedTextMeasuring(character, whitespaceIsCollapsed) && glyphData.isValid() && glyphData.font == &primaryFont;
-         m_hasPositionDependentContentWidth = *m_hasPositionDependentContentWidth || character == tabCharacter;
-@@ -346,6 +375,9 @@
+--- a/Source/WebCore/platform/graphics/FontCascadeFonts.cpp
++++ b/Source/WebCore/platform/graphics/FontCascadeFonts.cpp
+@@ -34,6 +34,11 @@
+ #include "FontCascade.h"
+ #include "GlyphPage.h"
  
- void RenderText::styleDidChange(StyleDifference diff, const RenderStyle* oldStyle)
++#if OS(MACOS9)
++#include <cstdio>
++extern "C" void os9_wtf_trace(const char*);
++#endif
++
+ namespace WebCore {
+ 
+ class MixedFontGlyphPage {
+@@ -165,13 +170,30 @@
+ {
+     ASSERT(index < description.effectiveFamilyCount());
+ 
++#if OS(MACOS9)
++    {
++        char b[96];
++        std::snprintf(b, sizeof(b), "FCF: nextFB idx=%u eff=%u sel=%p", index, description.effectiveFamilyCount(), static_cast<void*>(fontSelector));
++        os9_wtf_trace(b);
++    }
++#endif
+     auto& fontCache = FontCache::forCurrentThread();
+     while (index < description.effectiveFamilyCount()) {
+         auto visitor = WTF::makeVisitor([&](const AtomString& family) -> FontRanges {
+             if (family.isNull())
+                 return FontRanges();
++#if OS(MACOS9)
++            {
++                char b[96];
++                std::snprintf(b, sizeof(b), "FCF: try fam='%s'", family.string().utf8().data());
++                os9_wtf_trace(b);
++            }
++#endif
+             if (fontSelector) {
+                 auto ranges = fontSelector->fontRangesForFamily(description, family);
++#if OS(MACOS9)
++                os9_wtf_trace(ranges.isNull() ? "FCF: sel->null" : "FCF: sel->OK");
++#endif
+                 if (!ranges.isNull())
+                     return ranges;
+             }
+@@ -198,6 +220,14 @@
+ 
+ const FontRanges& FontCascadeFonts::realizeFallbackRangesAt(const FontCascadeDescription& description, unsigned index)
  {
 +#if OS(MACOS9)
-+    os9_wtf_trace("RT: styleDidChange start");
++    {
++        char b[96];
++        std::snprintf(b, sizeof(b), "FCF: realize idx=%u sz=%lu last=%u",
++            index, static_cast<unsigned long>(m_realizedFallbackRanges.size()), m_lastRealizedFallbackIndex);
++        os9_wtf_trace(b);
++    }
 +#endif
-     // There is no need to ever schedule repaints from a style change of a text run, since
-     // we already did this for the parent of the text run.
-     // We do have to schedule layouts, though, since a style change can force us to
-@@ -374,6 +406,9 @@
-     TextSecurity oldSecurity = oldStyle ? oldStyle->textSecurity() : TextSecurity::None;
-     if (needsResetText || oldTransform != newStyle.textTransform() || oldSecurity != newStyle.textSecurity())
-         RenderText::setText(originalText(), true);
-+#if OS(MACOS9)
-+    os9_wtf_trace("RT: styleDidChange done");
-+#endif
- }
+     if (index < m_realizedFallbackRanges.size())
+         return m_realizedFallbackRanges[index];
  
- void RenderText::removeAndDestroyTextBoxes()
