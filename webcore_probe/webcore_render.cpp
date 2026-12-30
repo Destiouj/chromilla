@@ -31,6 +31,7 @@
 #include "RenderElement.h"
 #include "RenderStyle.h"
 #include "RenderView.h"
+#include "ResolvedStyle.h"
 #include "ResourceError.h"
 #include "ResourceRequest.h"
 #include "ResourceResponse.h"
