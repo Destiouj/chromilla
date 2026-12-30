@@ -514,11 +514,10 @@ jobs:
             ccache -s
             exit 1
           fi
-          echo "=== Disassemble FontCache::fontForPlatformData & @FIX stubs ==="
-          "$RETRO68/bin/powerpc-apple-macos-objdump" -d --disassemble='._ZN7WebCore9FontCache19fontForPlatformDataERKNS_16FontPlatformDataE' build/ppc-webcore/webcore_probe/WebCoreProbe.xcoff 2>&1 | head -n 160 || true
-          echo "=== @FIX stub symbols & first 40 stub instructions ==="
-          "$RETRO68/bin/powerpc-apple-macos-nm" -n build/ppc-webcore/webcore_probe/WebCoreProbe.xcoff 2>/dev/null | grep -E '@FIX|fontForPlatformData' | head -n 40 || true
-          "$RETRO68/bin/powerpc-apple-macos-objdump" -d --disassemble='@FIX0' build/ppc-webcore/webcore_probe/WebCoreProbe.xcoff 2>&1 | head -n 60 || true
+          echo "=== Disassemble isEmptyValue & FontCache::expand ==="
+          "$RETRO68/bin/powerpc-apple-macos-objdump" -d --disassemble='._ZN3WTF27HashTraitsEmptyValueCheckerIN7WebCore22FontDataCacheKeyTraitsELb0EE12isEmptyValueINS1_16FontPlatformDataEEEbRKT_' build/ppc-webcore/webcore_probe/WebCoreProbe.xcoff 2>&1 | head -n 100 || true
+          "$RETRO68/bin/powerpc-apple-macos-objdump" -d --disassemble='._ZN3WTF9HashTableIN7WebCore16FontPlatformDataENS_12KeyValuePairIS2_NS_3RefINS1_4FontENS_12RawPtrTraitsIS5_EENS_21DefaultRefDerefTraitsIS5_EEEEEENS_24KeyValuePairKeyExtractorISB_EENS1_20FontDataCacheKeyHashENS_7HashMapIS2_SA_SE_NS1_22FontDataCacheKeyTraitsENS_10HashTraitsISA_EENS_15HashTableTraitsEE18KeyValuePairTraitsESG_E6expandEPSB_' build/ppc-webcore/webcore_probe/WebCoreProbe.xcoff 2>&1 | head -n 100 || true
+          "$RETRO68/bin/powerpc-apple-macos-objdump" -d --disassemble='._ZN3WTF9HashTableIN7WebCore16FontPlatformDataENS_12KeyValuePairIS2_NS_3RefINS1_4FontENS_12RawPtrTraitsIS5_EENS_21DefaultRefDerefTraitsIS5_EEEEEENS_24KeyValuePairKeyExtractorISB_EENS1_20FontDataCacheKeyHashENS_7HashMapIS2_SA_SE_NS1_22FontDataCacheKeyTraitsENS_10HashTraitsISA_EENS_15HashTableTraitsEE18KeyValuePairTraitsESG_E6rehashEjPSB_' build/ppc-webcore/webcore_probe/WebCoreProbe.xcoff 2>&1 | head -n 120 || true
           ccache -s
       - name: Save WebCore ccache (always, even on partial compile)
         if: always()
