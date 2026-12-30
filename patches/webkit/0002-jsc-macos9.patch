@@ -41,7 +41,7 @@
 +    {
 +        char tbuf[128];
 +        auto* hs = m_vm.heap.handleSet();
-+        ::snprintf(tbuf, sizeof(tbuf), "BIR: strongHandles hs=%p undefSlot=%p", (void*)hs, (void*)m_undefined.slot());
++        ::snprintf(tbuf, sizeof(tbuf), "BIR: strongHandles hs=%p undefSlot=%p", (void*)hs, (void*)static_cast<const HandleBase&>(m_undefined).slot());
 +        os9_wtf_trace(tbuf);
 +    }
 +#endif
@@ -50,7 +50,7 @@
 +#if OS(MACOS9)
 +    {
 +        char tbuf[128];
-+        auto* sl = m_undefined.slot();
++        auto* sl = static_cast<const HandleBase&>(m_undefined).slot();
 +        auto* hs2 = sl ? HandleSet::heapFor(sl) : nullptr;
 +        ::snprintf(tbuf, sizeof(tbuf), "BIR: after undef sl=%p hs2=%p", (void*)sl, (void*)hs2);
 +        os9_wtf_trace(tbuf);
