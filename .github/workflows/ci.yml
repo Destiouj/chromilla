@@ -466,14 +466,13 @@ jobs:
           chmod +x tools/*.sh tools/*.py toolchain/*.sh build.sh
           tools/fetch-webkit.sh
           tools/apply-webkit-patches.sh
-      - name: Build Stage 3B (libPAL.a + WebCoreDerivedSources + libWebCore.a)
+      - name: Build Stage 3B (libPAL.a + libWebCore.a + WebCoreProbe PEF)
         run: |
           export RETRO68="$HOME/.local/opt/retro68"
           export ICU_PPC="$HOME/.local/opt/icu-ppc"
           export WEBCORE_DEPS_PPC="$HOME/.local/opt/webcore-deps-ppc"
           mkdir -p "$CCACHE_DIR"
-          ./build.sh webcore-gen -- -k 0
-          ./build.sh webcore -- -k 0
+          ./build.sh webcore-probe -- -k 0
           ccache -s
       - name: Save WebCore ccache (always, even on partial compile)
         if: always()
@@ -481,6 +480,38 @@ jobs:
         with:
           path: /home/runner/.ccache-webcore
           key: webcore-ccache-${{ runner.os }}-${{ github.sha }}-${{ github.run_id }}
+      - name: Upload Stage 3B WebCoreProbe artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: chromilla-stage3b-webcoreprobe-ppc
+          path: |
+            build/ppc-webcore/webcore_probe/WebCoreProbe.bin
+            build/ppc-webcore/webcore_probe/WebCoreProbe.dsk
+            build/ppc-webcore/webcore_probe/WebCoreProbe.APPL
+            ~/.local/opt/webcore-deps-ppc/share/fonts/DejaVuSans.ttf
+            ~/.local/opt/icu-ppc/share/icu/icudt74b.dat
+      - name: Publish pre-release v0.5.0-stage3b
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v0.5.0-stage3b"
+          NOTES="Stage 3B: WebKitGTK 2.44.4 PAL + WebCore (HTML5/CSS3/DOM/Layout/SVG/Canvas2D + Cairo + FreeType/HarfBuzz + JSC CLoop) -> QuickDraw 32-bit GWorld WebCoreProbe PEF app from commit ${{ github.sha }}."
+          ASSETS="build/ppc-webcore/webcore_probe/WebCoreProbe.bin build/ppc-webcore/webcore_probe/WebCoreProbe.dsk"
+          if [ -f "$HOME/.local/opt/webcore-deps-ppc/share/fonts/DejaVuSans.ttf" ]; then
+            ASSETS="$ASSETS $HOME/.local/opt/webcore-deps-ppc/share/fonts/DejaVuSans.ttf"
+          fi
+          if [ -f "$HOME/.local/opt/icu-ppc/share/icu/icudt74b.dat" ]; then
+            ASSETS="$ASSETS $HOME/.local/opt/icu-ppc/share/icu/icudt74b.dat"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" $ASSETS --clobber
+          else
+            gh release create "$TAG" $ASSETS \
+              --prerelease \
+              --title "Chromilla Stage 3B — WebCoreProbe (WebKit 2.44.4 HTML5/CSS3/JS, Mac OS 9 PPC)" \
+              --notes "$NOTES"
+          fi
 
   export-retro68:
     name: Export cached Retro68 toolchain (dispatch only)

@@ -60,7 +60,7 @@ case "$mode" in
         cmake --build "$build_dir" "$@"
         ls -lh "$build_dir/cairo_probe/"
         ;;
-    webcore-gen|webcore)
+    webcore-gen|webcore|webcore-probe)
         shift || true
         . "$here/toolchain/find.sh"
         tc="$RETRO68/powerpc-apple-macos/cmake/retroppc.toolchain.cmake"
@@ -84,13 +84,16 @@ case "$mode" in
             cmake --build "$build_dir" --target PAL WebCoreDerivedSources "$@"
             ls -lh "$build_dir/pal/libPAL.a"
             echo "Generated WebCore derived files: $(find "$build_dir/webcore/derived" -maxdepth 1 -type f | wc -l)"
-        else
+        elif [ "$mode" = "webcore" ]; then
             cmake --build "$build_dir" --target WebCore "$@"
             ls -lh "$build_dir/pal/libPAL.a" "$build_dir/webcore/libWebCore.a"
+        else
+            cmake --build "$build_dir" "$@"
+            ls -lh "$build_dir/pal/libPAL.a" "$build_dir/webcore/libWebCore.a" "$build_dir/webcore_probe/"
         fi
         ;;
     *)
-        echo "usage: $0 [ppc|jsc|cairo|webcore-gen|webcore]" >&2
+        echo "usage: $0 [ppc|jsc|cairo|webcore-gen|webcore|webcore-probe]" >&2
         exit 2
         ;;
 esac

@@ -895,9 +895,6 @@ if(TARGET PAL AND TARGET JavaScriptCore AND EXISTS "${WEBKIT_ROOT}/Source/WebCor
     target_compile_features(WebCore PUBLIC cxx_std_20)
     target_include_directories(WebCore
         PUBLIC
-            "${WEBCORE_DERIVED}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/os9/network"
-        PRIVATE
             ${WEBCORE_INCLUDE_DIRS}
     )
     target_compile_definitions(WebCore PRIVATE

@@ -1,0 +1,275 @@
+/* WebCoreProbe rendering core (pure WebKit/WebCore/JSC/WTF/Cairo — no <Multiverse.h>). */
+#include "config.h"
+#include "webcore_render.h"
+
+#include "Document.h"
+#include "DocumentLoader.h"
+#include "DocumentWriter.h"
+#include "Element.h"
+#include "EmptyClients.h"
+#include "FrameLoader.h"
+#include "GraphicsContextCairo.h"
+#include "IntRect.h"
+#include "IntSize.h"
+#include "LocalFrame.h"
+#include "LocalFrameView.h"
+#include "Page.h"
+#include "PageConfiguration.h"
+#include "ProcessWarming.h"
+#include "RenderElement.h"
+#include "RenderView.h"
+#include "Settings.h"
+
+#include <JavaScriptCore/InitializeThreading.h>
+#include <pal/SessionID.h>
+#include <wtf/MainThread.h>
+#include <wtf/Threading.h>
+#include <wtf/URL.h>
+
+#include <cairo.h>
+#include <cstdio>
+#include <cstring>
+
+static const char kDemoHTML[] = R"HTML(<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Chromilla WebKit 2.44.4</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "DejaVu Sans", sans-serif;
+    background: linear-gradient(135deg, #10203a 0%, #1d3e6e 55%, #2b5a8e 100%);
+    color: #f4f8ff;
+    width: 600px;
+    height: 260px;
+    padding: 12px;
+    overflow: hidden;
+  }
+  .shell {
+    background: rgba(255, 255, 255, 0.11);
+    border: 1px solid rgba(255, 255, 255, 0.32);
+    border-radius: 12px;
+    padding: 12px 14px;
+    height: 236px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.2);
+    padding-bottom: 8px;
+  }
+  .title { font-size: 17px; font-weight: bold; letter-spacing: 0.2px; }
+  .pill {
+    background: #22c55e;
+    color: #052e16;
+    font-size: 10px;
+    font-weight: bold;
+    padding: 3px 8px;
+    border-radius: 999px;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 8px;
+    margin: 8px 0;
+  }
+  .card {
+    background: rgba(9, 17, 32, 0.42);
+    border: 1px solid rgba(147, 197, 253, 0.35);
+    border-radius: 8px;
+    padding: 7px 9px;
+  }
+  .card h3 { font-size: 10px; color: #93c5fd; margin-bottom: 3px; text-transform: uppercase; }
+  .card p { font-size: 11px; color: #ffffff; line-height: 1.3; }
+  .footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: rgba(0, 0, 0, 0.24);
+    border-radius: 8px;
+    padding: 6px 10px;
+  }
+  .js-out { font-size: 11px; color: #fde68a; }
+  canvas { border-radius: 4px; background: rgba(255, 255, 255, 0.08); }
+</style>
+</head>
+<body>
+  <div class="shell">
+    <div class="header">
+      <div class="title">Chromilla WebCore 2.44.4 — Mac OS 9</div>
+      <div class="pill" id="badge">LOADING</div>
+    </div>
+    <div class="grid">
+      <div class="card">
+        <h3>Layout</h3>
+        <p>HTML5 + CSS3 Flex &amp; Grid</p>
+      </div>
+      <div class="card">
+        <h3>Typography</h3>
+        <p>HarfBuzz + FreeType: éàü</p>
+      </div>
+      <div class="card">
+        <h3>Rasterizer</h3>
+        <p>Cairo ARGB32 → QuickDraw</p>
+      </div>
+    </div>
+    <div class="footer">
+      <div class="js-out" id="js-status">Waiting for JS...</div>
+      <canvas id="cv" width="110" height="32"></canvas>
+    </div>
+  </div>
+  <script>
+    (function() {
+      const nums = [3, 1, 4, 1, 5, 9].toSorted();
+      const sum = nums.reduce((a, b) => a + b, 0);
+      document.getElementById('badge').textContent = 'WEBKIT LIVE';
+      document.getElementById('js-status').textContent =
+        'DOM + JSC ES2023 OK (sum=' + sum + ', nodes=' + document.querySelectorAll('.card').length + ')';
+      const cv = document.getElementById('cv');
+      const ctx = cv.getContext('2d');
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(4, 6, 26, 20);
+      ctx.fillStyle = '#f43f5e';
+      ctx.beginPath();
+      ctx.arc(54, 16, 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#4ade80';
+      ctx.beginPath();
+      ctx.moveTo(80, 26);
+      ctx.lineTo(93, 5);
+      ctx.lineTo(106, 26);
+      ctx.closePath();
+      ctx.fill();
+    })();
+  </script>
+</body>
+</html>
+)HTML";
+
+bool wc_probe_run(
+    int width,
+    int height,
+    uint8_t *argb_buf,
+    int stride_bytes,
+    std::vector<WcProbeCheck> &checks_out,
+    WcProbeStepFn step_cb,
+    void *step_ctx)
+{
+    auto step = [&](const char *msg) {
+        if (step_cb)
+            step_cb(msg, step_ctx);
+    };
+    auto add_check = [&](const char *name, bool ok, const std::string &detail = "") {
+        checks_out.push_back({ name, ok, detail });
+    };
+
+    step("step 2a: WTF::initialize + MainThread + JSC::initialize");
+    WTF::initialize();
+    WTF::initializeMainThread();
+    JSC::initialize();
+
+    step("step 2b: WebCore::ProcessWarming::initializeNames()");
+    WebCore::ProcessWarming::initializeNames();
+    add_check("webcore-init-names", true, "WTF + JSC + WebCore names initialized");
+
+    step("step 3: WebCore::Page::create (EmptyClients)");
+    auto pageConfig = WebCore::pageConfigurationWithEmptyClients(std::nullopt, PAL::SessionID::defaultSessionID());
+    auto page = WebCore::Page::create(WTFMove(pageConfig));
+    page->settings().setScriptEnabled(true);
+    page->settings().setPluginsEnabled(false);
+    page->settings().setAcceleratedCompositingEnabled(false);
+    page->settings().setStandardFontFamily("DejaVu Sans"_s);
+    page->settings().setSansSerifFontFamily("DejaVu Sans"_s);
+    page->settings().setSerifFontFamily("DejaVu Serif"_s);
+    page->settings().setFixedFontFamily("DejaVu Sans Mono"_s);
+    page->settings().setDefaultFontSize(14);
+    page->settings().setDefaultFixedFontSize(13);
+
+    auto *mainFrame = dynamicDowncast<WebCore::LocalFrame>(page->mainFrame());
+    add_check("webcore-page-frame", mainFrame != nullptr, mainFrame ? "Page + LocalFrame created" : "null mainFrame");
+    if (!mainFrame)
+        return false;
+
+    step("step 4: LocalFrameView + HTML5/CSS3/JS document load");
+    mainFrame->setView(WebCore::LocalFrameView::create(*mainFrame, WebCore::IntSize(width, height)));
+    mainFrame->init();
+    mainFrame->view()->resize(width, height);
+    mainFrame->view()->setCanHaveScrollbars(false);
+
+    auto &loader = mainFrame->loader();
+    auto *docLoader = loader.activeDocumentLoader();
+    if (!docLoader) {
+        add_check("webcore-html5-parse", false, "no activeDocumentLoader");
+        return false;
+    }
+
+    docLoader->writer().setMIMEType("text/html"_s);
+    docLoader->writer().setEncoding("utf-8"_s, true);
+    docLoader->writer().begin(WTF::URL({ }, "https://chromilla.macos9.local/"_s));
+    docLoader->writer().addData(std::span<const uint8_t>(
+        reinterpret_cast<const uint8_t *>(kDemoHTML), std::strlen(kDemoHTML)));
+    docLoader->writer().end();
+
+    auto *doc = mainFrame->document();
+    std::string titleStr = doc ? std::string(doc->title().utf8().data()) : "";
+    bool parse_ok = (doc != nullptr && titleStr == "Chromilla WebKit 2.44.4");
+    add_check("webcore-html5-parse", parse_ok, "title=\"" + titleStr + "\"");
+
+    step("step 5: Verify inline JSC DOM execution");
+    std::string badgeText;
+    std::string jsText;
+    if (doc) {
+        if (auto *el = doc->getElementById("badge"_s))
+            badgeText = el->textContent().utf8().data();
+        if (auto *el = doc->getElementById("js-status"_s))
+            jsText = el->textContent().utf8().data();
+    }
+    bool js_ok = (badgeText == "WEBKIT LIVE" && jsText.find("sum=23") != std::string::npos);
+    add_check("webcore-dom-js-exec", js_ok, jsText.empty() ? "(empty)" : jsText);
+
+    step("step 6: CSS3 Flexbox/Grid layout");
+    if (doc)
+        doc->updateLayoutIgnorePendingStylesheets();
+    mainFrame->view()->updateLayoutAndStyleIfNeededRecursive();
+
+    int layoutW = 0, layoutH = 0;
+    if (auto *rv = mainFrame->contentRenderer()) {
+        auto r = rv->viewRect();
+        layoutW = r.width();
+        layoutH = r.height();
+    }
+    char lbuf[64];
+    std::snprintf(lbuf, sizeof(lbuf), "RenderView=%dx%d", layoutW, layoutH);
+    add_check("webcore-css3-layout", layoutW == width && layoutH == height, lbuf);
+
+    step("step 7: GraphicsContextCairo paint -> ARGB32 framebuffer");
+    cairo_surface_t *surface = cairo_image_surface_create_for_data(
+        argb_buf, CAIRO_FORMAT_ARGB32, width, height, stride_bytes);
+    cairo_t *cr = cairo_create(surface);
+    WebCore::GraphicsContextCairo gc(cr);
+    mainFrame->view()->paint(gc, WebCore::IntRect(0, 0, width, height));
+    cairo_surface_flush(surface);
+
+    // Verify pixels are non-uniform (real gradient + text + shapes painted!)
+    uint32_t firstPx = *reinterpret_cast<const uint32_t *>(argb_buf);
+    int distinct = 0;
+    for (int y = 0; y < height; y += 4) {
+        const uint32_t *row = reinterpret_cast<const uint32_t *>(argb_buf + y * stride_bytes);
+        for (int x = 0; x < width; x += 4) {
+            if (row[x] != firstPx)
+                ++distinct;
+        }
+    }
+    cairo_destroy(cr);
+    cairo_surface_destroy(surface);
+
+    std::snprintf(lbuf, sizeof(lbuf), "painted %dx%d, non-bg samples=%d", width, height, distinct);
+    add_check("webcore-cairo-paint", distinct > 500, lbuf);
+
+    return parse_ok && js_ok && distinct > 500;
+}
