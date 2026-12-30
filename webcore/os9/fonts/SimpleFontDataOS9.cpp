@@ -18,9 +18,6 @@
 #include FT_TRUETYPE_TABLES_H
 #include FT_TRUETYPE_TAGS_H
 #include <wtf/MathExtras.h>
-#include <cstdio>
-
-extern "C" void os9_wtf_trace(const char*);
 
 namespace WebCore {
 
@@ -76,19 +73,12 @@ static float heightOfCharacter(cairo_scaled_font_t* scaledFont, const char* char
 
 void Font::platformInit()
 {
-    {
-        char b[96];
-        std::snprintf(b, sizeof(b), "SFD: platformInit sz=%.1f sf=%p", static_cast<double>(m_platformData.size()), static_cast<void*>(m_platformData.scaledFont()));
-        os9_wtf_trace(b);
-    }
     if (!m_platformData.size() || !m_platformData.scaledFont())
         return;
 
     auto fontWithoutMetricsHinting = scaledFontWithoutMetricsHinting(m_platformData.scaledFont());
-    os9_wtf_trace("SFD: after scaledFontWithoutMetricsHinting");
     cairo_font_extents_t fontExtents;
     cairo_scaled_font_extents(fontWithoutMetricsHinting.get(), &fontExtents);
-    os9_wtf_trace("SFD: after cairo_scaled_font_extents");
 
     float ascent = narrowPrecisionToFloat(fontExtents.ascent);
     float descent = narrowPrecisionToFloat(fontExtents.descent);
@@ -151,7 +141,6 @@ void Font::platformInit()
 
     if (equalIgnoringASCIICase(m_platformData.familyName(), "Ahem"_s))
         m_allowsAntialiasing = false;
-    os9_wtf_trace("SFD: platformInit done");
 }
 
 void Font::platformCharWidthInit()

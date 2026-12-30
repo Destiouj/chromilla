@@ -357,91 +357,11 @@ bool wc_probe_run(
         return false;
     }
 
-    step("step 4b1: DocumentWriter::begin");
+    step("step 4b: DocumentWriter begin/addData/end (HTML5 + CSS3 + inline JS)");
     docLoader->writer().setMIMEType("text/html"_s);
     docLoader->writer().setEncoding("utf-8"_s, WebCore::DocumentWriter::IsEncodingUserChosen::Yes);
     docLoader->writer().begin(WTF::URL({ }, "https://chromilla.macos9.local/"_s));
-    step("step 4b2: DocumentWriter::addData (HTML5 + CSS3 + inline JS)");
     docLoader->writer().addData(WebCore::SharedBuffer::create(kDemoHTML, std::strlen(kDemoHTML)));
-
-    if (auto *preDoc = mainFrame->document()) {
-        std::string preBadge;
-        if (auto el = preDoc->getElementById(AtomString("badge"_s)))
-            preBadge = el->textContent().utf8().data();
-        char pbuf[96];
-        std::snprintf(pbuf, sizeof(pbuf), "step 4b2-post: badge='%s' title='%s'",
-                      preBadge.c_str(), preDoc->title().utf8().data());
-        step(pbuf);
-    }
-
-    step("step 4b2-font: FontCache::lastResortFallbackFont");
-    {
-        WebCore::FontDescription fd;
-        fd.setComputedSize(14.0f);
-        auto &fc = WebCore::FontCache::forCurrentThread();
-        auto font = fc.lastResortFallbackFont(fd);
-        char fbuf[96];
-        std::snprintf(fbuf, sizeof(fbuf), "step 4b2-font OK: spaceW=%.1f scaled=%p",
-                      static_cast<double>(font->spaceWidth()),
-                      static_cast<void *>(font->platformData().scaledFont()));
-        step(fbuf);
-    }
-
-    step("step 4b2-ua: UserAgentStyle::initDefaultStyleSheet()");
-    WebCore::Style::UserAgentStyle::initDefaultStyleSheet();
-
-    step("step 4b2-flush: doc->styleScope().flushPendingUpdate()");
-    if (auto *preDoc = mainFrame->document())
-        preDoc->styleScope().flushPendingUpdate();
-
-    step("step 4b2-resolver: doc->styleScope().resolver()");
-    if (auto *preDoc = mainFrame->document())
-        (void)preDoc->styleScope().resolver();
-
-    step("step 4b2-docstyle: Style::resolveForDocument(*doc)");
-    if (auto *preDoc = mainFrame->document()) {
-        auto docStyle = WebCore::Style::resolveForDocument(*preDoc);
-        step("step 4b2-rvstyle: renderView->setStyle(docStyle)");
-        if (auto *rv = preDoc->renderView())
-            rv->setStyle(WTFMove(docStyle));
-
-        step("step 4b2-tree: Style::TreeResolver::resolve()");
-        std::unique_ptr<WebCore::Style::Update> upd;
-        bool uqc = false;
-        {
-            WebCore::Style::TreeResolver tr(*preDoc);
-            upd = tr.resolve();
-            uqc = tr.hasUnresolvedQueryContainers();
-        }
-        char tbuf[128];
-        std::snprintf(tbuf, sizeof(tbuf), "step 4b2-tree OK: size=%lu unresolvedQC=%d rv=%p",
-                      static_cast<unsigned long>(upd ? upd->size() : 0),
-                      uqc ? 1 : 0,
-                      static_cast<void *>(preDoc->renderView()));
-        step(tbuf);
-
-        if (upd) {
-            step("step 4b2-rtu: RenderTreeUpdater::commit()");
-            {
-                WebCore::Style::PostResolutionCallbackDisabler disabler(*preDoc);
-                WebCore::RenderTreeUpdater rtu(*preDoc, disabler);
-                rtu.commit(WTFMove(upd));
-            }
-            step("step 4b2-rtu OK!");
-        }
-        if (auto *de = preDoc->documentElement())
-            de->invalidateStyleForSubtree();
-    }
-
-    step("step 4b2-style: doc->updateStyleIfNeeded()");
-    if (auto *preDoc = mainFrame->document())
-        preDoc->updateStyleIfNeeded();
-
-    step("step 4b2-layout: doc->updateLayoutIgnorePendingStylesheets()");
-    if (auto *preDoc = mainFrame->document())
-        preDoc->updateLayoutIgnorePendingStylesheets();
-
-    step("step 4b3: DocumentWriter::end");
     docLoader->writer().end();
 
     auto *doc = mainFrame->document();

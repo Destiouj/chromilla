@@ -1,0 +1,70 @@
+--- a/binutils/bfd/xcofflink.c
++++ b/binutils/bfd/xcofflink.c
+@@ -1999,12 +1999,25 @@
+ 
+ 	  if (xcoff_link_add_symbols_to_hash_table (sym, aux))
+ 	    {
+-	      csect->flags |= SEC_IS_COMMON;
+-	      // Retro68: see AutomatedTests/LocalStatic.cc
+-	      if (sym.n_sclass != C_AIX_WEAKEXT)
+-	        csect->size = 0;
+-	      section = csect;
+-	      value = aux.x_csect.x_scnlen.u64;
++	      /* Retro68: see AutomatedTests/LocalStatic.cc.
++	         Weak XTY_CM symbols (C++ inline/template local statics and
++	         their __cxa_guard variables) become bfd_link_hash_defweak in
++	         _bfd_generic_link_add_one_symbol, where VALUE is the byte
++	         offset inside CSECT (must be 0, NOT x_scnlen!).  Setting
++	         value = x_scnlen shifted every weak .bss symbol's TOC pointer
++	         by +sizeof(var), clobbering the adjacent .bss symbol.  */
++	      if (sym.n_sclass == C_AIX_WEAKEXT)
++	        {
++	          section = csect;
++	          value = 0;
++	        }
++	      else
++	        {
++	          csect->flags |= SEC_IS_COMMON;
++	          csect->size = 0;
++	          section = csect;
++	          value = aux.x_csect.x_scnlen.u64;
++	        }
+ 	    }
+ 
+ 	  break;
+@@ -2207,17 +2220,18 @@
+ 
+ 	  if (smtyp == XTY_CM)
+ 	    {
+-	      if ((*sym_hash)->root.type != bfd_link_hash_common
+-		  || (*sym_hash)->root.u.c.p->section != csect)
++	      if ((*sym_hash)->root.type == bfd_link_hash_common
++		  && (*sym_hash)->root.u.c.p->section == csect)
++		(*sym_hash)->root.u.c.p->alignment_power
++		  = csect->alignment_power;
++	      else if ((*sym_hash)->root.type == bfd_link_hash_defweak
++		       && (*sym_hash)->root.u.def.section == csect)
+ 		{
+-		  // Retro68: see AutomatedTests/LocalStatic.cc
+-		  if ((*sym_hash)->root.type != bfd_link_hash_defweak)
+-		    /* We don't need the common csect we just created.  */
+-		     csect->size = 0;
++		  /* Keep the winning weak XTY_CM csect size intact.  */
+ 		}
+ 	      else
+-		(*sym_hash)->root.u.c.p->alignment_power
+-		  = csect->alignment_power;
++		/* We don't need the duplicate common/weak csect we just created.  */
++		csect->size = 0;
+ 	    }
+ 
+ 	  if (info->output_bfd->xvec == abfd->xvec)
+@@ -2225,7 +2239,7 @@
+ 	      int flag;
+ 
+ 	      if (smtyp == XTY_ER
+-		  || smtyp == XTY_CM
++		  || (smtyp == XTY_CM && sym.n_sclass != C_AIX_WEAKEXT)
+ 		  || section == bfd_und_section_ptr)
+ 		flag = XCOFF_REF_REGULAR;
+ 	      else

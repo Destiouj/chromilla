@@ -187,11 +187,6 @@ std::unique_ptr<FontPlatformData> FontCache::createFontPlatformData(const FontDe
     bool syntheticBold = wantBold && !chosen->isBold;
     bool syntheticOblique = wantItalic && !chosen->isItalic;
     float size = fontDescription.computedSize();
-    {
-        char b[96];
-        std::snprintf(b, sizeof(b), "FCOS9: createFPD '%s' sz=%.1f b=%d", family.string().utf8().data(), static_cast<double>(size), syntheticBold ? 1 : 0);
-        os9_wtf_trace(b);
-    }
 
     return makeUnique<FontPlatformData>(
         chosen->cairoFace.get(),

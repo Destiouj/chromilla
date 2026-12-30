@@ -10,7 +10,7 @@ URL="https://github.com/autc04/Retro68.git"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PREFIX="${RETRO68:-$HOME/.local/opt/retro68}"
 OUT_DIR="${RETRO68_PATCHED_LD_DIR:-$HOME/.local/opt/retro68-ld-patched}"
-PATCH="$ROOT/patches/retro68/0001-xcoff-midpoint-trampoline.patch"
+PATCH_DIR="$ROOT/patches/retro68"
 
 if [ -x "$OUT_DIR/ld" ]; then
     echo "patched-ld: using cached $OUT_DIR/ld"
@@ -26,9 +26,11 @@ git init -q "$WORK/src"
 git -C "$WORK/src" fetch -q --depth 1 "$URL" "$COMMIT"
 git -C "$WORK/src" checkout -q FETCH_HEAD
 
-echo "patched-ld: applying $PATCH..."
-git -C "$WORK/src" apply --check "$PATCH"
-git -C "$WORK/src" apply "$PATCH"
+for PATCH in "$PATCH_DIR"/*.patch; do
+    echo "patched-ld: applying $PATCH..."
+    git -C "$WORK/src" apply --check "$PATCH"
+    git -C "$WORK/src" apply "$PATCH"
+done
 
 JOBS="$(nproc 2>/dev/null || sysctl -n hw.activecpu 2>/dev/null || echo 4)"
 echo "patched-ld: configuring & building binutils all-ld (-j$JOBS)..."

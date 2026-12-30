@@ -514,49 +514,44 @@ jobs:
             ccache -s
             exit 1
           fi
-          echo "=== Inspect TOC + .loader relocs for emptyValue()::key & GlyphPage::s_count ==="
-          "$RETRO68/bin/powerpc-apple-macos-objdump" -d --disassemble='._ZNK7WebCore4Font9glyphPageEj' build/ppc-webcore/webcore_probe/WebCoreProbe.xcoff 2>&1 | head -n 90 || true
+          echo "=== Verify weak XTY_CM .bss TOC pointers in WebCoreProbe.xcoff ==="
           python3 - <<'PY'
-          import struct
+          import re, struct, subprocess
           xcoff = "build/ppc-webcore/webcore_probe/WebCoreProbe.xcoff"
+          nm = subprocess.check_output(["/home/runner/.local/opt/retro68/bin/powerpc-apple-macos-nm", "-n", xcoff], text=True, errors="replace")
+          syms = {}
+          for line in nm.splitlines():
+              p = line.split()
+              if len(p) >= 3:
+                  syms[p[2]] = (int(p[0], 16), p[1])
+          guard_name = "_ZGVZN7WebCore22FontDataCacheKeyTraits10emptyValueEvE3key"
+          key_name = "_ZZN7WebCore22FontDataCacheKeyTraits10emptyValueEvE3key"
+          scount_name = "_ZN7WebCore9GlyphPage7s_countE"
+          for n in (guard_name, key_name, scount_name):
+              print(f"  nm {n} = 0x{syms[n][0]:08x} ({syms[n][1]})")
+          dis = subprocess.check_output(["/home/runner/.local/opt/retro68/bin/powerpc-apple-macos-objdump", "-d", "--disassemble=._ZN7WebCore22FontDataCacheKeyTraits10emptyValueEv", xcoff], text=True)
+          m_toc = re.search(r"lwz\s+r30,(-?\d+)\(r2\)", dis)
+          m_grd = re.search(r"lwz\s+r31,(-?\d+)\(r30\)", dis)
+          m_key = re.search(r"lwz\s+r29,(-?\d+)\(r30\)", dis)
+          assert m_toc and m_grd and m_key, dis
           data = open(xcoff, "rb").read()
-          f_magic, f_nscns, f_timdat, f_symptr, f_nsyms, f_opthdr, f_flags = struct.unpack_from(">HHIIIHH", data, 0)
+          f_magic, f_nscns, _, _, _, f_opthdr, _ = struct.unpack_from(">HHIIIHH", data, 0)
           o_toc = struct.unpack_from(">I", data, 20 + 28)[0]
-          print(f"XCOFF magic=0x{f_magic:x} nscns={f_nscns} opthdr={f_opthdr} o_toc=0x{o_toc:08x}")
           secs = {}
           off = 20 + f_opthdr
-          for i in range(f_nscns):
-              name, paddr, vaddr, size, scnptr, relptr, lnnoptr, nreloc, nlnno, flags = struct.unpack_from(">8sIIIIIIHHI", data, off)
-              sname = name.rstrip(b"\0").decode("latin1")
-              secs[sname] = (vaddr, size, scnptr, flags)
+          for _ in range(f_nscns):
+              name, _, vaddr, size, scnptr, *_ = struct.unpack_from(">8sIIIIIIHHI", data, off)
+              secs[name.rstrip(b"\0").decode("latin1")] = (vaddr, size, scnptr)
               off += 40
-          dv, ds, dp, _ = secs[".data"]
-          r30_slot = o_toc + 1264
-          r30_val = struct.unpack_from(">I", data, dp + (r30_slot - dv))[0]
-          print(f"Unified Font/FontCache r30 slot=0x{r30_slot:08x} -> r30=0x{r30_val:08x}")
-          for disp in range(0, 260, 4):
-              val = struct.unpack_from(">I", data, dp + (r30_val + disp - dv))[0]
-              if 0x0030f780 <= val <= 0x0030f840 or disp in (0, 100, 104):
-                  print(f"  [r30+{disp:3d}] @ 0x{r30_val+disp:08x} = 0x{val:08x}")
-          lv, ls, lp, _ = secs[".loader"]
-          l_version, l_nsyms, l_nreloc, l_istlen, l_nimpid, l_impoff, l_stlen, l_stoff = struct.unpack_from(">IIIIIIII", data, lp)
-          print(f"Loader: ver={l_version} nsyms={l_nsyms} nreloc={l_nreloc}")
-          rel_base = lp + 32 + l_nsyms * 24
-          # Check all relocs targeting r30_val..r30_val+260 or values in 0x30f7b0..0x30f810
-          for i in range(l_nreloc):
-              l_vaddr, l_symndx, l_rtype, l_rsecnm = struct.unpack_from(">IiHH", data, rel_base + i * 12)
-              if l_rsecnm == 2 and dv <= l_vaddr < dv + ds:
-                  cur = struct.unpack_from(">I", data, dp + (l_vaddr - dv))[0]
-                  if (r30_val <= l_vaddr < r30_val + 260) or (0x0030f7c0 <= cur <= 0x0030f810) or l_vaddr == r30_slot:
-                      print(f"  REL vaddr=0x{l_vaddr:08x} (r30+{l_vaddr-r30_val if r30_val<=l_vaddr<r30_val+260 else -1}) symndx={l_symndx} rtype=0x{l_rtype:x} cur=0x{cur:08x}")
-          # Also check MakePEF source or WebCoreProbe.pef header!
-          pef_path = "build/ppc-webcore/webcore_probe/WebCoreProbe.pef"
-          pef = open(pef_path, "rb").read()
-          tag1, tag2, arch, fver, dt, olddef, oldimp, curver, scnt, iscnt = struct.unpack_from(">4s4s4sIIIIHHH", pef, 0)
-          print(f"PEF {tag1}{tag2} {arch} sections={scnt} inst={iscnt}")
-          for si in range(scnt):
-              noff, defaddr, totlen, unplen, packlen, coff, skind, share, align, _ = struct.unpack_from(">iIIIIIBBBB", pef, 40 + si * 28)
-              print(f"  PEF sec[{si}] kind={skind} tot=0x{totlen:x} unp=0x{unplen:x} pack=0x{packlen:x} align=2**{align}")
+          dv, _, dp = secs[".data"]
+          r30 = struct.unpack_from(">I", data, dp + (o_toc + int(m_toc.group(1)) - dv))[0]
+          guard_ptr = struct.unpack_from(">I", data, dp + (r30 + int(m_grd.group(1)) - dv))[0]
+          key_ptr = struct.unpack_from(">I", data, dp + (r30 + int(m_key.group(1)) - dv))[0]
+          print(f"  TOC guard_ptr = 0x{guard_ptr:08x} (expected 0x{syms[guard_name][0]:08x})")
+          print(f"  TOC key_ptr   = 0x{key_ptr:08x} (expected 0x{syms[key_name][0]:08x})")
+          assert guard_ptr == syms[guard_name][0], f"guard TOC mismatch: 0x{guard_ptr:x} != 0x{syms[guard_name][0]:x}"
+          assert key_ptr == syms[key_name][0], f"key TOC mismatch: 0x{key_ptr:x} != 0x{syms[key_name][0]:x}"
+          print("  PASS: weak XTY_CM .bss TOC pointers match exact symbol addresses!")
           PY
           ccache -s
       - name: Save WebCore ccache (always, even on partial compile)
