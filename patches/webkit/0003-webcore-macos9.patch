@@ -1,3 +1,58 @@
+--- a/Source/WTF/wtf/ByteOrder.h
++++ b/Source/WTF/wtf/ByteOrder.h
+@@ -33,7 +33,7 @@
+ #include <arpa/inet.h>
+ #endif
+ 
+-#if OS(WINDOWS)
++#if OS(WINDOWS) || OS(MACOS9)
+ 
+ namespace WTF {
+ inline uint32_t wswap32(uint32_t x) { return ((x & 0xffff0000) >> 16) | ((x & 0x0000ffff) << 16); }
+--- a/Source/WTF/wtf/persistence/PersistentEncoder.h
++++ b/Source/WTF/wtf/persistence/PersistentEncoder.h
+@@ -66,6 +66,10 @@ public:
+     WTF_EXPORT_PRIVATE Encoder& operator<<(int16_t);
+     WTF_EXPORT_PRIVATE Encoder& operator<<(int32_t);
+     WTF_EXPORT_PRIVATE Encoder& operator<<(int64_t);
++#if OS(MACOS9)
++    Encoder& operator<<(int value) { return *this << static_cast<int32_t>(value); }
++    Encoder& operator<<(unsigned int value) { return *this << static_cast<uint32_t>(value); }
++#endif
+     WTF_EXPORT_PRIVATE Encoder& operator<<(float);
+     WTF_EXPORT_PRIVATE Encoder& operator<<(double);
+ 
+--- a/Source/WTF/wtf/persistence/PersistentDecoder.h
++++ b/Source/WTF/wtf/persistence/PersistentDecoder.h
+@@ -57,6 +57,28 @@ public:
+     WTF_EXPORT_PRIVATE Decoder& operator>>(std::optional<int16_t>&);
+     WTF_EXPORT_PRIVATE Decoder& operator>>(std::optional<int32_t>&);
+     WTF_EXPORT_PRIVATE Decoder& operator>>(std::optional<int64_t>&);
++#if OS(MACOS9)
++    Decoder& operator>>(std::optional<int>& result)
++    {
++        std::optional<int32_t> tmp;
++        *this >> tmp;
++        if (tmp)
++            result = static_cast<int>(*tmp);
++        else
++            result = std::nullopt;
++        return *this;
++    }
++    Decoder& operator>>(std::optional<unsigned int>& result)
++    {
++        std::optional<uint32_t> tmp;
++        *this >> tmp;
++        if (tmp)
++            result = static_cast<unsigned int>(*tmp);
++        else
++            result = std::nullopt;
++        return *this;
++    }
++#endif
+     WTF_EXPORT_PRIVATE Decoder& operator>>(std::optional<float>&);
+     WTF_EXPORT_PRIVATE Decoder& operator>>(std::optional<double>&);
+ 
 --- a/Source/WebCore/PAL/pal/text/TextEncodingDetectorICU.cpp
 +++ b/Source/WebCore/PAL/pal/text/TextEncodingDetectorICU.cpp
 @@ -42,7 +42,7 @@ bool detectTextEncoding(const char* data, size_t len,
@@ -9,6 +64,201 @@
      UErrorCode status = U_ZERO_ERROR;
      UCharsetDetector* detector = ucsdet_open(&status);
      if (U_FAILURE(status))
+--- a/Source/WebCore/Modules/WebGPU/GPUTexture.cpp
++++ b/Source/WebCore/Modules/WebGPU/GPUTexture.cpp
+@@ -50,7 +50,7 @@ static uint32_t getDimension(auto& extent3D)
+             return extent3DDict.depthOrArrayLayers;
+         default:
+             ASSERT_NOT_REACHED();
+-            return 0u;
++            return static_cast<uint32_t>(0);
+         }
+     });
+ }
+--- a/Source/WebCore/accessibility/AXCoreObject.h
++++ b/Source/WebCore/accessibility/AXCoreObject.h
+@@ -1440,7 +1440,7 @@ private:
+     RetainPtr<WebAccessibilityObjectWrapper> m_wrapper;
+ #elif PLATFORM(WIN)
+     COMPtr<AccessibilityObjectWrapper> m_wrapper;
+-#elif PLATFORM(PLAYSTATION)
++#elif PLATFORM(PLAYSTATION) || OS(MACOS9)
+     RefPtr<AccessibilityObjectWrapper> m_wrapper;
+ #elif USE(ATSPI)
+     RefPtr<AccessibilityObjectAtspi> m_wrapper;
+--- a/Source/WebCore/bindings/js/SerializedScriptValue.cpp
++++ b/Source/WebCore/bindings/js/SerializedScriptValue.cpp
+@@ -2206,6 +2206,13 @@ private:
+         writeLittleEndian(m_buffer, i);
+     }
+ 
++#if OS(MACOS9)
++    void write(unsigned int i)
++    {
++        writeLittleEndian(m_buffer, static_cast<uint32_t>(i));
++    }
++#endif
++
+     void write(double d)
+     {
+         union {
+@@ -3371,6 +3377,17 @@ private:
+         return readLittleEndian(i);
+     }
+ 
++#if OS(MACOS9)
++    bool read(unsigned int& i)
++    {
++        uint32_t tmp = 0;
++        if (!readLittleEndian(tmp))
++            return false;
++        i = static_cast<unsigned int>(tmp);
++        return true;
++    }
++#endif
++
+     bool read(int32_t& i)
+     {
+         return readLittleEndian(*reinterpret_cast<uint32_t*>(&i));
+--- a/Source/WebCore/crypto/keys/CryptoKeyEC.h
++++ b/Source/WebCore/crypto/keys/CryptoKeyEC.h
+@@ -52,6 +52,14 @@ typedef EVP_PKEY* PlatformECKey;
+ typedef WebCore::EvpPKeyPtr PlatformECKeyContainer;
+ #endif
+ 
++#if OS(MACOS9)
++typedef void* PlatformECKey;
++namespace WebCore {
++struct OS9ECKeyDeleter { void operator()(void*) const { } };
++}
++typedef std::unique_ptr<void, WebCore::OS9ECKeyDeleter> PlatformECKeyContainer;
++#endif
++
+ namespace WebCore {
+ 
+ struct JsonWebKey;
+--- a/Source/WebCore/crypto/keys/CryptoKeyRSA.h
++++ b/Source/WebCore/crypto/keys/CryptoKeyRSA.h
+@@ -52,6 +52,14 @@ typedef EVP_PKEY* PlatformRSAKey;
+ typedef WebCore::EvpPKeyPtr PlatformRSAKeyContainer;
+ #endif
+ 
++#if OS(MACOS9)
++typedef void* PlatformRSAKey;
++namespace WebCore {
++struct OS9RSAKeyDeleter { void operator()(void*) const { } };
++}
++typedef std::unique_ptr<void, WebCore::OS9RSAKeyDeleter> PlatformRSAKeyContainer;
++#endif
++
+ namespace WebCore {
+ 
+ class CryptoKeyRSAComponents;
+--- a/Source/WebCore/css/CSSQuadValue.h
++++ b/Source/WebCore/css/CSSQuadValue.h
+@@ -26,6 +26,10 @@
+ 
+ #include "Quad.h"
+ 
++#ifdef quad
++#undef quad
++#endif
++
+ namespace WebCore {
+ 
+ class CSSQuadValue : public CSSValue {
+--- a/Source/WebCore/css/typedom/numeric/CSSNumericType.h
++++ b/Source/WebCore/css/typedom/numeric/CSSNumericType.h
+@@ -38,7 +38,7 @@ enum class CSSUnitType : uint8_t;
+ // https://drafts.css-houdini.org/css-typed-om/#dom-cssnumericvalue-type
+ class CSSNumericType {
+ public:
+-    using BaseTypeStorage = Markable<int, IntegralMarkableTraits<int, std::numeric_limits<int>::min()>>;
++    using BaseTypeStorage = Markable<int32_t, IntegralMarkableTraits<int32_t, std::numeric_limits<int32_t>::min()>>;
+     BaseTypeStorage length;
+     BaseTypeStorage angle;
+     BaseTypeStorage time;
+--- a/Source/WebCore/html/HTMLOptionsCollection.h
++++ b/Source/WebCore/html/HTMLOptionsCollection.h
+@@ -47,7 +47,7 @@ public:
+     ExceptionOr<void> setItem(unsigned index, HTMLOptionElement*);
+     
+     using OptionOrOptGroupElement = std::variant<RefPtr<HTMLOptionElement>, RefPtr<HTMLOptGroupElement>>;
+-    using HTMLElementOrInt = std::variant<RefPtr<HTMLElement>, int>;
++    using HTMLElementOrInt = std::variant<RefPtr<HTMLElement>, int32_t>;
+     WEBCORE_EXPORT ExceptionOr<void> add(const OptionOrOptGroupElement&, const std::optional<HTMLElementOrInt>& before);
+     WEBCORE_EXPORT void remove(int index);
+ 
+--- a/Source/WebCore/html/HTMLSelectElement.h
++++ b/Source/WebCore/html/HTMLSelectElement.h
+@@ -56,7 +56,7 @@ public:
+     bool usesMenuList() const;
+ 
+     using OptionOrOptGroupElement = std::variant<RefPtr<HTMLOptionElement>, RefPtr<HTMLOptGroupElement>>;
+-    using HTMLElementOrInt = std::variant<RefPtr<HTMLElement>, int>;
++    using HTMLElementOrInt = std::variant<RefPtr<HTMLElement>, int32_t>;
+     WEBCORE_EXPORT ExceptionOr<void> add(const OptionOrOptGroupElement&, const std::optional<HTMLElementOrInt>& before);
+ 
+     using Node::remove;
+--- a/Source/WebCore/loader/ResourceLoadStatistics.cpp
++++ b/Source/WebCore/loader/ResourceLoadStatistics.cpp
+@@ -141,7 +141,7 @@ static void decodeHashCountedSet(KeyedDecoder& decoder, const String& label, Has
+         if (!decoderInner.decodeString("origin"_s, domain))
+             return false;
+ 
+-        unsigned count;
++        uint32_t count;
+         if (!decoderInner.decodeUInt32("count"_s, count))
+             return false;
+ 
+--- a/Source/WebCore/loader/ResourceLoadStatistics.h
++++ b/Source/WebCore/loader/ResourceLoadStatistics.h
+@@ -116,8 +116,8 @@ struct ResourceLoadStatistics {
+     // Prevalent resource stats
+     bool isPrevalentResource { false };
+     bool isVeryPrevalentResource { false };
+-    unsigned dataRecordsRemoved { 0 };
+-    unsigned timesAccessedAsFirstPartyDueToUserInteraction { 0 };
+-    unsigned timesAccessedAsFirstPartyDueToStorageAccessAPI { 0 };
++    uint32_t dataRecordsRemoved { 0 };
++    uint32_t timesAccessedAsFirstPartyDueToUserInteraction { 0 };
++    uint32_t timesAccessedAsFirstPartyDueToStorageAccessAPI { 0 };
+ 
+     enum class IsEphemeral : bool { No, Yes };
+--- a/Source/WebCore/platform/Decimal.h
++++ b/Source/WebCore/platform/Decimal.h
+@@ -92,6 +92,9 @@ public:
+     };
+ 
+     Decimal(int32_t = 0);
++#if OS(MACOS9)
++    Decimal(int i) : Decimal(static_cast<int32_t>(i)) { }
++#endif
+     Decimal(Sign, int exponent, uint64_t coefficient);
+     Decimal(const Decimal&);
+ 
+--- a/Source/WebCore/platform/SharedMemory.h
++++ b/Source/WebCore/platform/SharedMemory.h
+@@ -59,6 +59,8 @@ public:
+         MachSendRight;
+ #elif OS(WINDOWS)
+         Win32Handle;
++#elif OS(MACOS9)
++        int;
+ #endif
+ 
+     SharedMemoryHandle(SharedMemoryHandle&&) = default;
+--- a/Source/WebCore/platform/graphics/AnimationFrameRate.h
++++ b/Source/WebCore/platform/graphics/AnimationFrameRate.h
+@@ -32,7 +32,7 @@ class TextStream;
+ 
+ namespace WebCore {
+ 
+-using FramesPerSecond = unsigned;
++using FramesPerSecond = uint32_t;
+ 
+ enum class ThrottlingReason : uint8_t {
+     VisuallyIdle                    = 1 << 0,
 --- a/Source/WebCore/platform/graphics/FontPlatformData.h
 +++ b/Source/WebCore/platform/graphics/FontPlatformData.h
 @@ -44,8 +44,10 @@
@@ -114,6 +364,15 @@
  static inline float harfBuzzPositionToFloat(hb_position_t value)
  {
      return static_cast<float>(value) / (1 << 16);
+@@ -94,7 +106,7 @@ static hb_font_funcs_t* harfBuzzFontFunctions()
+             return !!*glyph;
+         }, nullptr, nullptr);
+ #endif
+-        hb_font_funcs_set_glyph_h_advance_func(fontFunctions, [](hb_font_t*, void* context, hb_codepoint_t point, void*) -> hb_bool_t {
++        hb_font_funcs_set_glyph_h_advance_func(fontFunctions, [](hb_font_t*, void* context, hb_codepoint_t point, void*) -> hb_position_t {
+             auto& font = *static_cast<Font*>(context);
+             auto* scaledFont = font.platformData().scaledFont();
+             ASSERT(scaledFont);
 @@ -189,10 +201,12 @@ static Vector<hb_feature_t, 4> fontFeatures(const FontCascade& font, const FontP
  
      // 2. If the font is defined via an @font-face rule, the font features implied by the
@@ -127,3 +386,78 @@
  
      // 3. Font features implied by the value of the ‘font-variant’ property, the related ‘font-variant’
      //    subproperties and any other CSS property that uses OpenType features.
+--- a/Source/WebCore/rendering/svg/RenderSVGResourceMarker.h
++++ b/Source/WebCore/rendering/svg/RenderSVGResourceMarker.h
+@@ -21,6 +21,8 @@
+ 
+ #pragma once
+ 
++#if ENABLE(LAYER_BASED_SVG_ENGINE)
++
+ #include "RenderSVGResourceContainer.h"
+ #include "SVGMarkerTypes.h"
+ 
+@@ -74,6 +76,8 @@ private:
+     FloatRect m_viewport;
+ };
+ 
+ }
+ 
+ SPECIALIZE_TYPE_TRAITS_RENDER_OBJECT(RenderSVGResourceMarker, isRenderSVGResourceMarker())
++
++#endif // ENABLE(LAYER_BASED_SVG_ENGINE)
+--- a/Source/WebCore/rendering/svg/RenderSVGResourceMasker.h
++++ b/Source/WebCore/rendering/svg/RenderSVGResourceMasker.h
+@@ -21,6 +21,8 @@
+ 
+ #pragma once
+ 
++#if ENABLE(LAYER_BASED_SVG_ENGINE)
++
+ #include "RenderSVGResourceContainer.h"
+ #include "SVGUnitTypes.h"
+ 
+@@ -52,6 +54,8 @@ private:
+     ASCIILiteral renderName() const final { return "RenderSVGResourceMasker"_s; }
+ };
+ 
+ }
+ 
+ SPECIALIZE_TYPE_TRAITS_RENDER_OBJECT(RenderSVGResourceMasker, isRenderSVGResourceMasker())
++
++#endif // ENABLE(LAYER_BASED_SVG_ENGINE)
+--- a/Source/WebCore/svg/SVGClipPathElement.cpp
++++ b/Source/WebCore/svg/SVGClipPathElement.cpp
+@@ -169,5 +169,6 @@ FloatRect SVGClipPathElement::calculateClipContentRepaintRect(RepaintRectCalcula
+ {
+     ASSERT(renderer());
++#if ENABLE(LAYER_BASED_SVG_ENGINE)
+     auto transformationMatrixFromChild = [&](const RenderLayerModelObject& child) -> std::optional<AffineTransform> {
+         if (!document().settings().layerBasedSVGEngineEnabled())
+             return std::nullopt;
+@@ -182,6 +183,7 @@ FloatRect SVGClipPathElement::calculateClipContentRepaintRect(RepaintRectCalcula
+         auto transform = SVGLayerTransformComputation(child).computeAccumulatedTransform(downcast<RenderLayerModelObject>(renderer()), TransformState::TrackSVGCTMMatrix);
+         return transform.isIdentity() ? std::nullopt : std::make_optional(WTFMove(transform));
+     };
++#endif
+ 
+     FloatRect clipContentRepaintRect;
+     // This is a rough heuristic to appraise the clip size and doesn't consider clip on clip.
+--- a/Source/WebCore/svg/SVGMaskElement.cpp
++++ b/Source/WebCore/svg/SVGMaskElement.cpp
+@@ -159,6 +159,7 @@ RenderPtr<RenderElement> SVGMaskElement::createElementRenderer(RenderStyle&& sty
+ FloatRect SVGMaskElement::calculateMaskContentRepaintRect(RepaintRectCalculation repaintRectCalculation)
+ {
+     ASSERT(renderer());
++#if ENABLE(LAYER_BASED_SVG_ENGINE)
+     auto transformationMatrixFromChild = [&](const RenderLayerModelObject& child) -> std::optional<AffineTransform> {
+         if (!document().settings().layerBasedSVGEngineEnabled())
+             return std::nullopt;
+@@ -172,6 +173,7 @@ FloatRect SVGMaskElement::calculateMaskContentRepaintRect(RepaintRectCalculation
+         auto transform = SVGLayerTransformComputation(child).computeAccumulatedTransform(downcast<RenderLayerModelObject>(renderer()), TransformState::TrackSVGCTMMatrix);
+         return transform.isIdentity() ? std::nullopt : std::make_optional(WTFMove(transform));
+     };
++#endif
+     FloatRect maskRepaintRect;
+     for (auto* childNode = firstChild(); childNode; childNode = childNode->nextSibling()) {
+         auto* renderer = childNode->renderer();
