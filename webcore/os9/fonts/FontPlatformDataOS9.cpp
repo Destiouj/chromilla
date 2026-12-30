@@ -14,6 +14,9 @@
 #include FT_TRUETYPE_TABLES_H
 #include <wtf/MathExtras.h>
 #include <wtf/text/WTFString.h>
+#include <cstdio>
+
+extern "C" void os9_wtf_trace(const char*);
 
 namespace WebCore {
 
@@ -25,15 +28,26 @@ FontPlatformData::FontPlatformData(cairo_font_face_t* fontFace, String&& familyN
     m_familyName = WTFMove(familyName);
     m_fixedWidth = fixedWidth;
 
+    os9_wtf_trace("FPD: before buildScaledFont");
     buildScaledFont(fontFace);
+    {
+        char b[96];
+        std::snprintf(b, sizeof(b), "FPD: after buildScaledFont sf=%p st=%d",
+            static_cast<void*>(m_scaledFont.get()),
+            m_scaledFont ? static_cast<int>(cairo_scaled_font_status(m_scaledFont.get())) : -1);
+        os9_wtf_trace(b);
+    }
 
 #ifdef FT_HAS_COLOR
     if (m_scaledFont) {
+        os9_wtf_trace("FPD: before CairoFtFaceLocker");
         CairoFtFaceLocker cairoFtFaceLocker(m_scaledFont.get());
+        os9_wtf_trace("FPD: locked ftFace");
         if (FT_Face ftFace = cairoFtFaceLocker.ftFace())
             m_isColorBitmapFont = FT_HAS_COLOR(ftFace);
     }
 #endif
+    os9_wtf_trace("FPD: ctor done");
 }
 
 FontPlatformData FontPlatformData::cloneWithOrientation(const FontPlatformData& source, FontOrientation orientation)

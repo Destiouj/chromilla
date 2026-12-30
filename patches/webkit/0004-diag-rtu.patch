@@ -1,7 +1,7 @@
---- a/Source/WebCore/rendering/updating/RenderTreeUpdater.cpp
-+++ b/Source/WebCore/rendering/updating/RenderTreeUpdater.cpp
-@@ -60,6 +60,11 @@
- #include "ContentChangeObserver.h"
+--- a/Source/WebCore/platform/graphics/FontCache.cpp
++++ b/Source/WebCore/platform/graphics/FontCache.cpp
+@@ -51,6 +51,11 @@
+ #include "OpenTypeVerticalData.h"
  #endif
  
 +#if OS(MACOS9)
@@ -11,110 +11,30 @@
 +
  namespace WebCore {
  
- RenderTreeUpdater::Parent::Parent(ContainerNode& root)
-@@ -566,6 +571,9 @@
- {
-     ASSERT(!textNode.renderer());
- 
-+#if OS(MACOS9)
-+    os9_wtf_trace("RTU: createTextRenderer");
-+#endif
-     auto& renderTreePosition = this->renderTreePosition();
-     auto textRenderer = textNode.createTextRenderer(renderTreePosition.parent().style());
- 
---- a/Source/WebCore/rendering/RenderText.cpp
-+++ b/Source/WebCore/rendering/RenderText.cpp
-@@ -79,6 +79,11 @@
- #include "SelectionGeometry.h"
+ struct FontPlatformDataCacheKey {
+@@ -258,9 +263,25 @@
+     Locker locker { m_fontLock };
  #endif
- 
-+#if OS(MACOS9)
-+#include <cstdio>
-+extern "C" void os9_wtf_trace(const char*);
-+#endif
-+
- namespace WebCore {
- 
- using namespace WTF::Unicode;
-@@ -316,7 +321,21 @@
-     }
- #endif
-     auto whitespaceIsCollapsed = style.collapseWhiteSpace();
-+#if OS(MACOS9)
-+    {
-+        char b[128];
-+        std::snprintf(b, sizeof(b), "RT: pre-primaryFont fonts=%p fc=%u sz=%.1f f0=%s",
-+            static_cast<const void*>(fontCascade.fonts()),
-+            fontCascade.familyCount(),
-+            static_cast<double>(fontCascade.size()),
-+            fontCascade.familyCount() ? fontCascade.firstFamily().string().utf8().data() : "(none)");
-+        os9_wtf_trace(b);
-+    }
-+#endif
-     auto& primaryFont = fontCascade.primaryFont();
-+#if OS(MACOS9)
-+    os9_wtf_trace("RT: after primaryFont");
-+#endif
-     m_canUseSimplifiedTextMeasuring = *m_canUseSimplifiedTextMeasuring && !fontCascade.wordSpacing() && !fontCascade.letterSpacing() && !primaryFont.syntheticBoldOffset() && (&firstLineStyle() == &style || &fontCascade == &firstLineStyle().fontCascade());
- 
-     if (*m_canUseSimplifiedTextMeasuring) {
---- a/Source/WebCore/platform/graphics/FontCascadeFonts.cpp
-+++ b/Source/WebCore/platform/graphics/FontCascadeFonts.cpp
-@@ -34,6 +34,11 @@
- #include "FontCascade.h"
- #include "GlyphPage.h"
- 
-+#if OS(MACOS9)
-+#include <cstdio>
-+extern "C" void os9_wtf_trace(const char*);
-+#endif
-+
- namespace WebCore {
- 
- class MixedFontGlyphPage {
-@@ -165,13 +170,30 @@
- {
-     ASSERT(index < description.effectiveFamilyCount());
  
 +#if OS(MACOS9)
 +    {
 +        char b[96];
-+        std::snprintf(b, sizeof(b), "FCF: nextFB idx=%u eff=%u sel=%p", index, description.effectiveFamilyCount(), static_cast<void*>(fontSelector));
++        std::snprintf(b, sizeof(b), "FC: fontForPD sz=%.1f hash=0x%x cnt=%u",
++            static_cast<double>(platformData.size()),
++            platformData.hash(),
++            m_fontDataCaches->data.size());
 +        os9_wtf_trace(b);
 +    }
 +#endif
-     auto& fontCache = FontCache::forCurrentThread();
-     while (index < description.effectiveFamilyCount()) {
-         auto visitor = WTF::makeVisitor([&](const AtomString& family) -> FontRanges {
-             if (family.isNull())
-                 return FontRanges();
+     auto addResult = m_fontDataCaches->data.ensure(platformData, [&] {
 +#if OS(MACOS9)
-+            {
-+                char b[96];
-+                std::snprintf(b, sizeof(b), "FCF: try fam='%s'", family.string().utf8().data());
-+                os9_wtf_trace(b);
-+            }
++        os9_wtf_trace("FC: fontForPD creating Font");
 +#endif
-             if (fontSelector) {
-                 auto ranges = fontSelector->fontRangesForFamily(description, family);
+         return Font::create(platformData, Font::Origin::Local);
+     });
 +#if OS(MACOS9)
-+                os9_wtf_trace(ranges.isNull() ? "FCF: sel->null" : "FCF: sel->OK");
++    os9_wtf_trace("FC: fontForPD done");
 +#endif
-                 if (!ranges.isNull())
-                     return ranges;
-             }
-@@ -198,6 +220,14 @@
  
- const FontRanges& FontCascadeFonts::realizeFallbackRangesAt(const FontCascadeDescription& description, unsigned index)
- {
-+#if OS(MACOS9)
-+    {
-+        char b[96];
-+        std::snprintf(b, sizeof(b), "FCF: realize idx=%u sz=%lu last=%u",
-+            index, static_cast<unsigned long>(m_realizedFallbackRanges.size()), m_lastRealizedFallbackIndex);
-+        os9_wtf_trace(b);
-+    }
-+#endif
-     if (index < m_realizedFallbackRanges.size())
-         return m_realizedFallbackRanges[index];
+     ASSERT(addResult.iterator->value->platformData() == platformData);
  
