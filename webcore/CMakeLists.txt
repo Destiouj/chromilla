@@ -9,10 +9,19 @@ if(TARGET PAL AND TARGET JavaScriptCore AND EXISTS "${WEBKIT_ROOT}/Source/WebCor
     find_program(GPERF_EXECUTABLE gperf REQUIRED)
     find_program(HOST_CXX_PREPROCESSOR NAMES g++ clang++ c++ REQUIRED)
 
-    if(DEFINED ENV{WEBCORE_DEPS_PPC})
-        set(WEBCORE_DEPS_PPC "$ENV{WEBCORE_DEPS_PPC}")
-    else()
-        set(WEBCORE_DEPS_PPC "$ENV{HOME}/.local/opt/webcore-deps-ppc")
+    if(NOT DEFINED WEBCORE_DEPS_PPC_ROOT OR WEBCORE_DEPS_PPC_ROOT STREQUAL "")
+        if(DEFINED ENV{WEBCORE_DEPS_PPC})
+            set(WEBCORE_DEPS_PPC_ROOT "$ENV{WEBCORE_DEPS_PPC}")
+        else()
+            set(WEBCORE_DEPS_PPC_ROOT "$ENV{HOME}/.local/opt/webcore-deps-ppc")
+        endif()
+    endif()
+    if(NOT DEFINED ICU_PPC_ROOT OR ICU_PPC_ROOT STREQUAL "")
+        if(DEFINED ENV{ICU_PPC})
+            set(ICU_PPC_ROOT "$ENV{ICU_PPC}")
+        else()
+            set(ICU_PPC_ROOT "$ENV{HOME}/.local/opt/icu-ppc")
+        endif()
     endif()
 
     set(WEBCORE_DIR "${WEBKIT_ROOT}/Source/WebCore")
@@ -504,6 +513,14 @@ if(TARGET PAL AND TARGET JavaScriptCore AND EXISTS "${WEBKIT_ROOT}/Source/WebCor
         set(_nproc 4)
     endif()
 
+    set(WEBCORE_GEN_JS_SOURCES)
+    set(WEBCORE_GEN_JS_HEADERS)
+    foreach(_idl ${WEBCORE_IDL_ABS})
+        get_filename_component(_idl_name "${_idl}" NAME_WE)
+        list(APPEND WEBCORE_GEN_JS_SOURCES "${WEBCORE_DERIVED}/JS${_idl_name}.cpp")
+        list(APPEND WEBCORE_GEN_JS_HEADERS "${WEBCORE_DERIVED}/JS${_idl_name}.h")
+    endforeach()
+
     set(WEBCORE_BINDINGS_STAMP "${WEBCORE_DERIVED}/WebCoreBindings.stamp")
     add_custom_command(
         OUTPUT
@@ -520,10 +537,9 @@ if(TARGET PAL AND TARGET JavaScriptCore AND EXISTS "${WEBKIT_ROOT}/Source/WebCor
             "${WEBCORE_DERIVED}/WorkletGlobalScopeConstructors.idl"
             "${WEBCORE_DERIVED}/PaintWorkletGlobalScopeConstructors.idl"
             "${WEBCORE_DERIVED}/AudioWorkletGlobalScopeConstructors.idl"
-            "${WEBCORE_DERIVED}/JSLocalDOMWindow.h"
-            "${WEBCORE_DERIVED}/JSLocalDOMWindow.cpp"
-            "${WEBCORE_DERIVED}/JSDocument.h"
-            "${WEBCORE_DERIVED}/JSDocument.cpp"
+        BYPRODUCTS
+            ${WEBCORE_GEN_JS_SOURCES}
+            ${WEBCORE_GEN_JS_HEADERS}
         DEPENDS
             "${WEBCORE_DERIVED}/CSSStyleDeclaration+PropertyNames.idl"
             "${WEBCORE_DERIVED}/Settings.h"
@@ -569,6 +585,369 @@ if(TARGET PAL AND TARGET JavaScriptCore AND EXISTS "${WEBKIT_ROOT}/Source/WebCor
 
     add_custom_target(WebCoreDerivedSources DEPENDS ${WEBCORE_GEN_DEPS})
 
+    # ------------------------------------------------------------------
+    # Stage 3B-2: libWebCore.a (Unified Sources + Cairo + FreeType/HarfBuzz
+    # + ImageDecoders + Classic Mac OS 9 platform shims)
+    # ------------------------------------------------------------------
+    file(MAKE_DIRECTORY "${WEBCORE_DERIVED}/unified-sources")
+    execute_process(
+        COMMAND ${RUBY_EXECUTABLE} "${WTF_SCRIPTS_DIR}/generate-unified-source-bundles.rb"
+            "--derived-sources-path" "${WEBCORE_DERIVED}"
+            "--source-tree-path" "${WEBCORE_DIR}"
+            "--max-bundle-size" "12"
+            "${WEBCORE_DIR}/Sources.txt"
+            "${WEBCORE_DIR}/platform/SourcesCairo.txt"
+        OUTPUT_VARIABLE WEBCORE_UNIFIED_RAW
+        RESULT_VARIABLE WEBCORE_UNIFIED_RC
+    )
+    if(NOT WEBCORE_UNIFIED_RC EQUAL 0)
+        message(FATAL_ERROR "generate-unified-source-bundles.rb failed for WebCore (${WEBCORE_UNIFIED_RC})")
+    endif()
+
+    set(WEBCORE_SOURCES
+        # Derived .cpp files NOT already listed in Sources.txt
+        "${WEBCORE_DERIVED}/HTTPHeaderNames.cpp"
+        "${WEBCORE_DERIVED}/CSSPropertyNames.cpp"
+        "${WEBCORE_DERIVED}/SelectorPseudoClassAndCompatibilityElementMap.cpp"
+        "${WEBCORE_DERIVED}/SelectorPseudoElementMap.cpp"
+        "${WEBCORE_DERIVED}/UserAgentParts.cpp"
+        "${WEBCORE_DERIVED}/Settings.cpp"
+        "${WEBCORE_DERIVED}/HTMLNames.cpp"
+        "${WEBCORE_DERIVED}/SVGNames.cpp"
+        "${WEBCORE_DERIVED}/MathMLNames.cpp"
+        "${WEBCORE_DERIVED}/XLinkNames.cpp"
+        "${WEBCORE_DERIVED}/XMLNSNames.cpp"
+        "${WEBCORE_DERIVED}/XMLNames.cpp"
+        "${WEBCORE_DERIVED}/WebKitFontFamilyNames.cpp"
+        "${WEBCORE_DERIVED}/TagName.cpp"
+        "${WEBCORE_DERIVED}/NodeName.cpp"
+        "${WEBCORE_DERIVED}/Namespace.cpp"
+
+        # HarfBuzz + Cairo text shaping
+        "${WEBCORE_DIR}/platform/graphics/harfbuzz/ComplexTextControllerHarfBuzz.cpp"
+        "${WEBCORE_DIR}/platform/graphics/harfbuzz/DrawGlyphsRecorderHarfBuzz.cpp"
+        "${WEBCORE_DIR}/platform/graphics/harfbuzz/FontDescriptionHarfBuzz.cpp"
+        "${WEBCORE_DIR}/platform/graphics/cairo/FontCairoHarfbuzzNG.cpp"
+        "${WEBCORE_DIR}/platform/graphics/opentype/OpenTypeVerticalData.cpp"
+
+        # ImageDecoders (PNG / JPEG / WebP / GIF / BMP / ICO -> Cairo)
+        "${WEBCORE_DIR}/platform/image-decoders/ScalableImageDecoder.cpp"
+        "${WEBCORE_DIR}/platform/image-decoders/ScalableImageDecoderFrame.cpp"
+        "${WEBCORE_DIR}/platform/image-decoders/bmp/BMPImageDecoder.cpp"
+        "${WEBCORE_DIR}/platform/image-decoders/bmp/BMPImageReader.cpp"
+        "${WEBCORE_DIR}/platform/image-decoders/gif/GIFImageDecoder.cpp"
+        "${WEBCORE_DIR}/platform/image-decoders/gif/GIFImageReader.cpp"
+        "${WEBCORE_DIR}/platform/image-decoders/ico/ICOImageDecoder.cpp"
+        "${WEBCORE_DIR}/platform/image-decoders/jpeg/JPEGImageDecoder.cpp"
+        "${WEBCORE_DIR}/platform/image-decoders/png/PNGImageDecoder.cpp"
+        "${WEBCORE_DIR}/platform/image-decoders/webp/WEBPImageDecoder.cpp"
+        "${WEBCORE_DIR}/platform/image-decoders/cairo/ImageBackingStoreCairo.cpp"
+
+        # Portable generic / ICU / unix platform sources
+        "${WEBCORE_DIR}/platform/generic/KeyedDecoderGeneric.cpp"
+        "${WEBCORE_DIR}/platform/generic/KeyedEncoderGeneric.cpp"
+        "${WEBCORE_DIR}/platform/generic/ScrollbarsControllerGeneric.cpp"
+        "${WEBCORE_DIR}/platform/text/Hyphenation.cpp"
+        "${WEBCORE_DIR}/platform/text/LocaleICU.cpp"
+        "${WEBCORE_DIR}/platform/unix/LoggingUnix.cpp"
+
+        # Classic Mac OS 9 platform, network, and font engine (no Fontconfig/GLib)
+        "${CMAKE_CURRENT_SOURCE_DIR}/os9/fonts/FontPlatformDataOS9.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/os9/fonts/FontCacheOS9.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/os9/fonts/FontCustomPlatformDataOS9.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/os9/fonts/SimpleFontDataOS9.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/os9/fonts/GlyphPageTreeNodeOS9.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/os9/network/NetworkOS9.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/os9/platform/PlatformOS9.cpp"
+    )
+
+    foreach(_src IN LISTS WEBCORE_UNIFIED_RAW)
+        string(STRIP "${_src}" _src)
+        if(_src STREQUAL "")
+            continue()
+        endif()
+        if(EXISTS "${_src}")
+            list(APPEND WEBCORE_SOURCES "${_src}")
+        elseif(EXISTS "${WEBCORE_DIR}/${_src}")
+            list(APPEND WEBCORE_SOURCES "${WEBCORE_DIR}/${_src}")
+        else()
+            list(APPEND WEBCORE_SOURCES "${WEBCORE_DERIVED}/${_src}")
+        endif()
+    endforeach()
+
+    set(WEBCORE_INCLUDE_DIRS
+        "${WEBCORE_DERIVED}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/os9/network"
+        "${WEBCORE_DIR}"
+        "${WEBCORE_DIR}/Modules/ShapeDetection"
+        "${WEBCORE_DIR}/Modules/ShapeDetection/Interfaces"
+        "${WEBCORE_DIR}/Modules/WebGPU"
+        "${WEBCORE_DIR}/Modules/WebGPU/InternalAPI"
+        "${WEBCORE_DIR}/Modules/WebGPU/Implementation"
+        "${WEBCORE_DIR}/Modules/airplay"
+        "${WEBCORE_DIR}/Modules/applepay"
+        "${WEBCORE_DIR}/Modules/applepay/paymentrequest"
+        "${WEBCORE_DIR}/Modules/applicationmanifest"
+        "${WEBCORE_DIR}/Modules/async-clipboard"
+        "${WEBCORE_DIR}/Modules/audiosession"
+        "${WEBCORE_DIR}/Modules/badge"
+        "${WEBCORE_DIR}/Modules/beacon"
+        "${WEBCORE_DIR}/Modules/cache"
+        "${WEBCORE_DIR}/Modules/compression"
+        "${WEBCORE_DIR}/Modules/contact-picker"
+        "${WEBCORE_DIR}/Modules/cookie-consent"
+        "${WEBCORE_DIR}/Modules/cookie-store"
+        "${WEBCORE_DIR}/Modules/credentialmanagement"
+        "${WEBCORE_DIR}/Modules/encryptedmedia"
+        "${WEBCORE_DIR}/Modules/encryptedmedia/legacy"
+        "${WEBCORE_DIR}/Modules/entriesapi"
+        "${WEBCORE_DIR}/Modules/fetch"
+        "${WEBCORE_DIR}/Modules/filesystemaccess"
+        "${WEBCORE_DIR}/Modules/geolocation"
+        "${WEBCORE_DIR}/Modules/highlight"
+        "${WEBCORE_DIR}/Modules/indexeddb"
+        "${WEBCORE_DIR}/Modules/indexeddb/client"
+        "${WEBCORE_DIR}/Modules/indexeddb/server"
+        "${WEBCORE_DIR}/Modules/indexeddb/shared"
+        "${WEBCORE_DIR}/Modules/mediacapabilities"
+        "${WEBCORE_DIR}/Modules/mediacontrols"
+        "${WEBCORE_DIR}/Modules/mediarecorder"
+        "${WEBCORE_DIR}/Modules/mediasession"
+        "${WEBCORE_DIR}/Modules/mediasource"
+        "${WEBCORE_DIR}/Modules/mediastream"
+        "${WEBCORE_DIR}/Modules/model-element"
+        "${WEBCORE_DIR}/Modules/model-element/dummy"
+        "${WEBCORE_DIR}/Modules/navigatorcontentutils"
+        "${WEBCORE_DIR}/Modules/notifications"
+        "${WEBCORE_DIR}/Modules/paymentrequest"
+        "${WEBCORE_DIR}/Modules/permissions"
+        "${WEBCORE_DIR}/Modules/pictureinpicture"
+        "${WEBCORE_DIR}/Modules/plugins"
+        "${WEBCORE_DIR}/Modules/push-api"
+        "${WEBCORE_DIR}/Modules/remoteplayback"
+        "${WEBCORE_DIR}/Modules/reporting"
+        "${WEBCORE_DIR}/Modules/screen-wake-lock"
+        "${WEBCORE_DIR}/Modules/speech"
+        "${WEBCORE_DIR}/Modules/storage"
+        "${WEBCORE_DIR}/Modules/streams"
+        "${WEBCORE_DIR}/Modules/web-locks"
+        "${WEBCORE_DIR}/Modules/webaudio"
+        "${WEBCORE_DIR}/Modules/webauthn"
+        "${WEBCORE_DIR}/Modules/webauthn/cbor"
+        "${WEBCORE_DIR}/Modules/webauthn/fido"
+        "${WEBCORE_DIR}/Modules/webcodecs"
+        "${WEBCORE_DIR}/Modules/webdatabase"
+        "${WEBCORE_DIR}/Modules/webdriver"
+        "${WEBCORE_DIR}/Modules/websockets"
+        "${WEBCORE_DIR}/Modules/webtransport"
+        "${WEBCORE_DIR}/Modules/webxr"
+        "${WEBCORE_DIR}/accessibility"
+        "${WEBCORE_DIR}/accessibility/isolatedtree"
+        "${WEBCORE_DIR}/animation"
+        "${WEBCORE_DIR}/bindings"
+        "${WEBCORE_DIR}/bindings/js"
+        "${WEBCORE_DIR}/bridge"
+        "${WEBCORE_DIR}/bridge/c"
+        "${WEBCORE_DIR}/bridge/jsc"
+        "${WEBCORE_DIR}/contentextensions"
+        "${WEBCORE_DIR}/crypto"
+        "${WEBCORE_DIR}/crypto/algorithms"
+        "${WEBCORE_DIR}/crypto/keys"
+        "${WEBCORE_DIR}/crypto/parameters"
+        "${WEBCORE_DIR}/css"
+        "${WEBCORE_DIR}/css/calc"
+        "${WEBCORE_DIR}/css/color"
+        "${WEBCORE_DIR}/css/parser"
+        "${WEBCORE_DIR}/css/query"
+        "${WEBCORE_DIR}/css/typedom"
+        "${WEBCORE_DIR}/css/typedom/color"
+        "${WEBCORE_DIR}/css/typedom/numeric"
+        "${WEBCORE_DIR}/css/typedom/transform"
+        "${WEBCORE_DIR}/cssjit"
+        "${WEBCORE_DIR}/dom"
+        "${WEBCORE_DIR}/dom/messageports"
+        "${WEBCORE_DIR}/domjit"
+        "${WEBCORE_DIR}/editing"
+        "${WEBCORE_DIR}/fileapi"
+        "${WEBCORE_DIR}/history"
+        "${WEBCORE_DIR}/html"
+        "${WEBCORE_DIR}/html/canvas"
+        "${WEBCORE_DIR}/html/forms"
+        "${WEBCORE_DIR}/html/parser"
+        "${WEBCORE_DIR}/html/shadow"
+        "${WEBCORE_DIR}/html/track"
+        "${WEBCORE_DIR}/inspector"
+        "${WEBCORE_DIR}/inspector/agents"
+        "${WEBCORE_DIR}/inspector/agents/page"
+        "${WEBCORE_DIR}/inspector/agents/worker"
+        "${WEBCORE_DIR}/layout"
+        "${WEBCORE_DIR}/layout/formattingContexts"
+        "${WEBCORE_DIR}/layout/formattingContexts/block"
+        "${WEBCORE_DIR}/layout/formattingContexts/block/tablewrapper"
+        "${WEBCORE_DIR}/layout/formattingContexts/flex"
+        "${WEBCORE_DIR}/layout/floats"
+        "${WEBCORE_DIR}/layout/formattingContexts/inline"
+        "${WEBCORE_DIR}/layout/formattingContexts/inline/display"
+        "${WEBCORE_DIR}/layout/formattingContexts/inline/invalidation"
+        "${WEBCORE_DIR}/layout/formattingContexts/inline/ruby"
+        "${WEBCORE_DIR}/layout/formattingContexts/inline/text"
+        "${WEBCORE_DIR}/layout/integration"
+        "${WEBCORE_DIR}/layout/integration/flex"
+        "${WEBCORE_DIR}/layout/integration/inline"
+        "${WEBCORE_DIR}/layout/layouttree"
+        "${WEBCORE_DIR}/layout/formattingContexts/table"
+        "${WEBCORE_DIR}/loader"
+        "${WEBCORE_DIR}/loader/appcache"
+        "${WEBCORE_DIR}/loader/archive"
+        "${WEBCORE_DIR}/loader/archive/mhtml"
+        "${WEBCORE_DIR}/loader/cache"
+        "${WEBCORE_DIR}/loader/icon"
+        "${WEBCORE_DIR}/mathml"
+        "${WEBCORE_DIR}/page"
+        "${WEBCORE_DIR}/page/csp"
+        "${WEBCORE_DIR}/page/scrolling"
+        "${WEBCORE_DIR}/page/text-extraction"
+        "${WEBCORE_DIR}/platform"
+        "${WEBCORE_DIR}/platform/animation"
+        "${WEBCORE_DIR}/platform/audio"
+        "${WEBCORE_DIR}/platform/calc"
+        "${WEBCORE_DIR}/platform/encryptedmedia"
+        "${WEBCORE_DIR}/platform/gamepad"
+        "${WEBCORE_DIR}/platform/generic"
+        "${WEBCORE_DIR}/platform/graphics"
+        "${WEBCORE_DIR}/platform/graphics/cairo"
+        "${WEBCORE_DIR}/platform/graphics/controls"
+        "${WEBCORE_DIR}/platform/graphics/cpu/arm"
+        "${WEBCORE_DIR}/platform/graphics/cpu/arm/filters"
+        "${WEBCORE_DIR}/platform/graphics/displaylists"
+        "${WEBCORE_DIR}/platform/graphics/filters"
+        "${WEBCORE_DIR}/platform/graphics/filters/software"
+        "${WEBCORE_DIR}/platform/graphics/freetype"
+        "${WEBCORE_DIR}/platform/graphics/harfbuzz"
+        "${WEBCORE_DIR}/platform/graphics/harfbuzz/ng"
+        "${WEBCORE_DIR}/platform/graphics/iso"
+        "${WEBCORE_DIR}/platform/graphics/opentype"
+        "${WEBCORE_DIR}/platform/graphics/transforms"
+        "${WEBCORE_DIR}/platform/image-decoders"
+        "${WEBCORE_DIR}/platform/image-decoders/avif"
+        "${WEBCORE_DIR}/platform/image-decoders/bmp"
+        "${WEBCORE_DIR}/platform/image-decoders/gif"
+        "${WEBCORE_DIR}/platform/image-decoders/ico"
+        "${WEBCORE_DIR}/platform/image-decoders/jpeg"
+        "${WEBCORE_DIR}/platform/image-decoders/jpegxl"
+        "${WEBCORE_DIR}/platform/image-decoders/png"
+        "${WEBCORE_DIR}/platform/image-decoders/webp"
+        "${WEBCORE_DIR}/platform/mediacapabilities"
+        "${WEBCORE_DIR}/platform/mediarecorder"
+        "${WEBCORE_DIR}/platform/mediastream"
+        "${WEBCORE_DIR}/platform/mock"
+        "${WEBCORE_DIR}/platform/mock/mediasource"
+        "${WEBCORE_DIR}/platform/network"
+        "${WEBCORE_DIR}/platform/sql"
+        "${WEBCORE_DIR}/platform/text"
+        "${WEBCORE_DIR}/platform/xr"
+        "${WEBCORE_DIR}/plugins"
+        "${WEBCORE_DIR}/rendering"
+        "${WEBCORE_DIR}/rendering/line"
+        "${WEBCORE_DIR}/rendering/mathml"
+        "${WEBCORE_DIR}/rendering/shapes"
+        "${WEBCORE_DIR}/rendering/style"
+        "${WEBCORE_DIR}/rendering/svg"
+        "${WEBCORE_DIR}/rendering/svg/legacy"
+        "${WEBCORE_DIR}/rendering/updating"
+        "${WEBCORE_DIR}/replay"
+        "${WEBCORE_DIR}/storage"
+        "${WEBCORE_DIR}/style"
+        "${WEBCORE_DIR}/svg"
+        "${WEBCORE_DIR}/svg/animation"
+        "${WEBCORE_DIR}/svg/graphics"
+        "${WEBCORE_DIR}/svg/graphics/filters"
+        "${WEBCORE_DIR}/svg/properties"
+        "${WEBCORE_DIR}/websockets"
+        "${WEBCORE_DIR}/workers"
+        "${WEBCORE_DIR}/workers/service"
+        "${WEBCORE_DIR}/workers/service/background-fetch"
+        "${WEBCORE_DIR}/workers/service/context"
+        "${WEBCORE_DIR}/workers/service/server"
+        "${WEBCORE_DIR}/workers/shared"
+        "${WEBCORE_DIR}/workers/shared/context"
+        "${WEBCORE_DIR}/worklets"
+        "${WEBCORE_DIR}/xml"
+        "${WEBCORE_DIR}/xml/parser"
+        "${CMAKE_BINARY_DIR}/pal/derived/include"
+        "${CMAKE_BINARY_DIR}/jsc/derived/include"
+        "${CMAKE_BINARY_DIR}/jsc/derived"
+        "${CMAKE_BINARY_DIR}/jsc/derived/inspector"
+        "${CMAKE_BINARY_DIR}/wtf/derived"
+        "${CMAKE_BINARY_DIR}/wtf/derived/include"
+        "${WTF_SRC}"
+        "${ICU_PPC_ROOT}/include"
+        "${WEBCORE_DEPS_PPC_ROOT}/include"
+        "${WEBCORE_DEPS_PPC_ROOT}/include/cairo"
+        "${WEBCORE_DEPS_PPC_ROOT}/include/freetype2"
+        "${WEBCORE_DEPS_PPC_ROOT}/include/harfbuzz"
+        "${WEBCORE_DEPS_PPC_ROOT}/include/libxml2"
+        "${CMAKE_SOURCE_DIR}/compat/os9/include"
+    )
+
+    add_library(WebCore STATIC ${WEBCORE_SOURCES})
+    add_dependencies(WebCore WTF PAL JSCGenerated WebCoreDerivedSources)
+    target_compile_features(WebCore PUBLIC cxx_std_20)
+    target_include_directories(WebCore
+        PUBLIC
+            "${WEBCORE_DERIVED}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/os9/network"
+        PRIVATE
+            ${WEBCORE_INCLUDE_DIRS}
+    )
+    target_compile_definitions(WebCore PRIVATE
+        BUILDING_WITH_CMAKE=1
+        BUILDING_WebCore=1
+        HAVE_CONFIG_H=1
+        STATICALLY_LINKED_WITH_WTF=1
+        STATICALLY_LINKED_WITH_JavaScriptCore=1
+        STATICALLY_LINKED_WITH_PAL=1
+        STATICALLY_LINKED_WITH_WebCore=1
+        WTF_OS_MACOS9=1
+        WTF_PLATFORM_MACOS9=1
+        USE_SYSTEM_MALLOC=1
+        USE_PTHREADS=1
+        USE_GENERIC_EVENT_LOOP=1
+        U_STATIC_IMPLEMENTATION=1
+        __STDC_FORMAT_MACROS=1
+        NDEBUG=1
+    )
+    target_compile_options(WebCore PRIVATE
+        -std=gnu++20
+        -O2
+        -ffp-contract=off
+        -fno-strict-aliasing
+        -fno-exceptions
+        -fno-rtti
+        -Wno-attributes
+        -Wno-deprecated-declarations
+        -Wno-invalid-offsetof
+        -Wno-unused-parameter
+        -Wno-unused-variable
+        -Wno-unused-function
+        -Wno-unknown-pragmas
+        -Wno-missing-field-initializers
+        -Wno-switch
+        -Wno-sign-compare
+        -Wno-class-memaccess
+        -Wno-expansion-to-defined
+        -Wno-dangling-reference
+        -Wno-cpp
+        -Wno-unused-but-set-variable
+        -Wno-maybe-uninitialized
+        -Wno-parentheses
+        -Wno-reorder
+        "SHELL:-include ${CMAKE_BINARY_DIR}/wtf/derived/cmakeconfig.h"
+        "SHELL:-include ${CMAKE_SOURCE_DIR}/webcore/webcore_config.h"
+    )
+    target_link_libraries(WebCore INTERFACE PAL JavaScriptCore WTF os9compat)
+
     list(LENGTH WEBCORE_IDL_ABS _idl_count)
-    message(STATUS "Chromilla Stage 3B: WebCoreDerivedSources enabled (${_idl_count} WebIDL files)")
+    list(LENGTH WEBCORE_SOURCES _wc_tu_count)
+    message(STATUS "Chromilla Stage 3B: WebCore enabled (${_idl_count} WebIDL files, ${_wc_tu_count} translation units)")
 endif()

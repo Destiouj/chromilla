@@ -60,7 +60,7 @@ case "$mode" in
         cmake --build "$build_dir" "$@"
         ls -lh "$build_dir/cairo_probe/"
         ;;
-    webcore-gen)
+    webcore-gen|webcore)
         shift || true
         . "$here/toolchain/find.sh"
         tc="$RETRO68/powerpc-apple-macos/cmake/retroppc.toolchain.cmake"
@@ -77,14 +77,20 @@ case "$mode" in
             -DCMAKE_TOOLCHAIN_FILE="$tc" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCHROMILLA_BUILD_WEBCORE=ON \
+            -DWEBCORE_DEPS_PPC_ROOT="${WEBCORE_DEPS_PPC:-$HOME/.local/opt/webcore-deps-ppc}" \
             -DICU_PPC_ROOT="${ICU_PPC:-$HOME/.local/opt/icu-ppc}" \
             $CCACHE_ARGS
-        cmake --build "$build_dir" --target PAL WebCoreDerivedSources "$@"
-        ls -lh "$build_dir/pal/libPAL.a"
-        echo "Generated WebCore derived files: $(find "$build_dir/webcore/derived" -maxdepth 1 -type f | wc -l)"
+        if [ "$mode" = "webcore-gen" ]; then
+            cmake --build "$build_dir" --target PAL WebCoreDerivedSources "$@"
+            ls -lh "$build_dir/pal/libPAL.a"
+            echo "Generated WebCore derived files: $(find "$build_dir/webcore/derived" -maxdepth 1 -type f | wc -l)"
+        else
+            cmake --build "$build_dir" --target WebCore "$@"
+            ls -lh "$build_dir/pal/libPAL.a" "$build_dir/webcore/libWebCore.a"
+        fi
         ;;
     *)
-        echo "usage: $0 [ppc|jsc|cairo|webcore-gen]" >&2
+        echo "usage: $0 [ppc|jsc|cairo|webcore-gen|webcore]" >&2
         exit 2
         ;;
 esac

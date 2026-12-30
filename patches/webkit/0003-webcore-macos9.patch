@@ -9,3 +9,121 @@
      UErrorCode status = U_ZERO_ERROR;
      UCharsetDetector* detector = ucsdet_open(&status);
      if (U_FAILURE(status))
+--- a/Source/WebCore/platform/graphics/FontPlatformData.h
++++ b/Source/WebCore/platform/graphics/FontPlatformData.h
+@@ -44,8 +44,10 @@
+ #endif
+ 
+ #if USE(FREETYPE)
++#if !OS(MACOS9)
+ #include "FcUniquePtr.h"
+ #include "RefPtrFontconfig.h"
++#endif
+ #include <memory>
+ 
+ #if ENABLE(MATHML) && USE(HARFBUZZ)
+@@ -184,7 +186,11 @@ public:
+ #endif
+ 
+ #if USE(FREETYPE)
++#if OS(MACOS9)
++    FontPlatformData(cairo_font_face_t*, String&& familyName, float size, bool fixedWidth, bool syntheticBold, bool syntheticOblique, FontOrientation, const FontCustomPlatformData* = nullptr);
++#else
+     FontPlatformData(cairo_font_face_t*, RefPtr<FcPattern>&&, float size, bool fixedWidth, bool syntheticBold, bool syntheticOblique, FontOrientation, const FontCustomPlatformData* = nullptr);
++#endif
+ #endif
+ 
+     using Attributes = FontPlatformDataAttributes;
+@@ -257,7 +263,9 @@ public:
+     HbUniquePtr<hb_font_t> createOpenTypeMathHarfBuzzFont() const;
+ #endif
+     bool hasCompatibleCharmap() const;
++#if !OS(MACOS9)
+     FcPattern* fcPattern() const;
++#endif
+     bool isFixedWidth() const { return m_fixedWidth; }
+ #endif
+ 
+@@ -338,7 +346,11 @@ private:
+ #endif
+ 
+ #if USE(FREETYPE)
++#if OS(MACOS9)
++    String m_familyName;
++#else
+     RefPtr<FcPattern> m_pattern;
++#endif
+ #endif
+ 
+     float m_size { 0 };
+--- a/Source/WebCore/platform/graphics/FontCache.h
++++ b/Source/WebCore/platform/graphics/FontCache.h
+@@ -72,7 +72,7 @@
+ #include <mlang.h>
+ #endif
+ 
+-#if USE(FREETYPE)
++#if USE(FREETYPE) && !OS(MACOS9)
+ #include "FontSetCache.h"
+ #endif
+ 
+@@ -191,7 +191,7 @@ public:
+ 
+     bool useBackslashAsYenSignForFamily(const AtomString& family);
+ 
+-#if USE(FREETYPE)
++#if USE(FREETYPE) && !OS(MACOS9)
+     static bool configurePatternForFontDescription(FcPattern*, const FontDescription&);
+ #endif
+ 
+@@ -250,7 +250,7 @@ private:
+     friend class ComplexTextController;
+ #endif
+ 
+-#if USE(FREETYPE)
++#if USE(FREETYPE) && !OS(MACOS9)
+     FontSetCache m_fontSetCache;
+ #endif
+ 
+--- a/Source/WebCore/platform/graphics/harfbuzz/ComplexTextControllerHarfBuzz.cpp
++++ b/Source/WebCore/platform/graphics/harfbuzz/ComplexTextControllerHarfBuzz.cpp
+@@ -35,7 +35,9 @@
+ #include "SurrogatePairAwareTextIterator.h"
+ #include "text/TextFlags.h"
+ #include <hb-ft.h>
++#if !OS(MACOS9)
+ #include <hb-icu.h>
++#endif
+ #include <hb-ot.h>
+ 
+ #if ENABLE(VARIATION_FONTS)
+@@ -44,6 +46,16 @@
+ 
+ namespace WebCore {
+ 
++#if OS(MACOS9)
++static inline hb_script_t hb_icu_script_to_script(UScriptCode script)
++{
++    if (script == USCRIPT_INVALID_CODE)
++        return HB_SCRIPT_INVALID;
++    const char* name = uscript_getShortName(script);
++    return name ? hb_script_from_string(name, -1) : HB_SCRIPT_UNKNOWN;
++}
++#endif
++
+ static inline float harfBuzzPositionToFloat(hb_position_t value)
+ {
+     return static_cast<float>(value) / (1 << 16);
+@@ -189,10 +201,12 @@ static Vector<hb_feature_t, 4> fontFeatures(const FontCascade& font, const FontP
+ 
+     // 2. If the font is defined via an @font-face rule, the font features implied by the
+     //    font-feature-settings descriptor in the @font-face rule.
++#if !OS(MACOS9)
+     auto* fcPattern = fontPlatformData.fcPattern();
+     FcChar8* fcFontFeature;
+     for (int i = 0; FcPatternGetString(fcPattern, FC_FONT_FEATURES, i, &fcFontFeature) == FcResultMatch; ++i)
+         featuresToBeApplied.set(fontFeatureTag(reinterpret_cast<char*>(fcFontFeature)), 1);
++#endif
+ 
+     // 3. Font features implied by the value of the ‘font-variant’ property, the related ‘font-variant’
+     //    subproperties and any other CSS property that uses OpenType features.

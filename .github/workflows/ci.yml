@@ -466,13 +466,14 @@ jobs:
           chmod +x tools/*.sh tools/*.py toolchain/*.sh build.sh
           tools/fetch-webkit.sh
           tools/apply-webkit-patches.sh
-      - name: Build Stage 3B-1 (libPAL.a + WebCoreDerivedSources)
+      - name: Build Stage 3B (libPAL.a + WebCoreDerivedSources + libWebCore.a)
         run: |
           export RETRO68="$HOME/.local/opt/retro68"
           export ICU_PPC="$HOME/.local/opt/icu-ppc"
           export WEBCORE_DEPS_PPC="$HOME/.local/opt/webcore-deps-ppc"
           mkdir -p "$CCACHE_DIR"
           ./build.sh webcore-gen -- -k 0
+          ./build.sh webcore -- -k 0
           ccache -s
       - name: Save WebCore ccache (always, even on partial compile)
         if: always()
