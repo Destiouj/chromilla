@@ -485,15 +485,7 @@ jobs:
             LD_LINE=$(grep -E 'collect2|bin/ld' /tmp/ld_hash.txt | tail -n 1)
             echo "LD_LINE=$LD_LINE"
             # Strip executable token from collect2/ld line to pass directly to gdb --args $LD_BIN
-            LD_ARGS=$(python3 -c '
-import shlex, sys
-line = open("/tmp/ld_hash.txt").read()
-for l in line.splitlines():
-    if "collect2" in l:
-        toks = shlex.split(l.strip())
-        print(" ".join(shlex.quote(t) for t in toks[1:]))
-        break
-')
+            LD_ARGS=$(python3 -c 'import shlex; lines=open("/tmp/ld_hash.txt").read().splitlines(); m=[shlex.split(l.strip())[1:] for l in lines if "collect2" in l]; print(" ".join(shlex.quote(t) for t in (m[-1] if m else [])))')
             echo "=== gdb ld backtrace ==="
             (cd build/ppc-webcore && eval "gdb -batch -ex 'set pagination off' -ex run -ex 'bt 30' -ex 'x/5i \$rip' --args $LD_BIN $LD_ARGS" 2>&1 | tail -n 100) || true
             echo "=== Test without --start-group ==="
