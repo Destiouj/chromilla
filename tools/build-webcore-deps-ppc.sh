@@ -38,6 +38,7 @@ BASE_CXXFLAGS="-O2 -I$OS9_INC -I$prefix/include"
 export PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig:$prefix/share/pkgconfig:$icu_prefix/lib/pkgconfig"
 export PKG_CONFIG_PATH="$PKG_CONFIG_LIBDIR"
 export PKG_CONFIG_SYSROOT_DIR=""
+export CMAKE_POLICY_VERSION_MINIMUM="3.5"
 
 mkdir -p "$work/src" "$work/build" "$prefix/lib/pkgconfig" "$prefix/include" "$prefix/share/fonts"
 
@@ -185,6 +186,7 @@ if [ ! -f "$prefix/lib/libfreetype.a" ]; then
     rm -rf "$work/build/freetype-2.13.2" "$work/build/freetype-obj"
     tar -xJf "$work/src/freetype-2.13.2.tar.xz" -C "$work/build"
     cmake -S "$work/build/freetype-2.13.2" -B "$work/build/freetype-obj" -G Ninja \
+        -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
         -DCMAKE_TOOLCHAIN_FILE="$CMAKE_TC" \
         -DCMAKE_INSTALL_PREFIX="$prefix" \
         -DCMAKE_BUILD_TYPE=Release \
