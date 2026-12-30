@@ -12,83 +12,123 @@
  namespace WebCore {
  
  RenderTreeUpdater::Parent::Parent(ContainerNode& root)
-@@ -114,10 +119,19 @@
- 
-     m_styleUpdate = WTFMove(styleUpdate);
- 
-+#if OS(MACOS9)
-+    os9_wtf_trace("RTU: updateRebuildRoots");
-+#endif
-     updateRebuildRoots();
- 
-+#if OS(MACOS9)
-+    os9_wtf_trace("RTU: updateRenderViewStyle");
-+#endif
-     updateRenderViewStyle();
- 
-+#if OS(MACOS9)
-+    os9_wtf_trace("RTU: roots loop");
-+#endif
-     for (auto& root : m_styleUpdate->roots()) {
-         if (&root->document() != &m_document)
-             continue;
-@@ -127,11 +141,20 @@
-         updateRenderTree(*renderingRoot);
-     }
- 
-+#if OS(MACOS9)
-+    os9_wtf_trace("RTU: quotes+counters");
-+#endif
-     generatedContent().updateRemainingQuotes();
-     generatedContent().updateCounters();
- 
-+#if OS(MACOS9)
-+    os9_wtf_trace("RTU: updateAfterDescendants");
-+#endif
-     m_builder.updateAfterDescendants(renderView());
- 
-+#if OS(MACOS9)
-+    os9_wtf_trace("RTU: commit done");
-+#endif
-     m_styleUpdate = nullptr;
- }
- 
-@@ -494,6 +517,13 @@
-     if (!element.rendererIsNeeded(style))
-         return;
- 
-+#if OS(MACOS9)
-+    {
-+        char b[96];
-+        std::snprintf(b, sizeof(b), "RTU: create <%s>", element.localName().string().utf8().data());
-+        os9_wtf_trace(b);
-+    }
-+#endif
-     RenderTreePosition insertionPosition = computeInsertionPosition();
-     auto newRenderer = element.createElementRenderer(WTFMove(style), insertionPosition);
-     if (!newRenderer)
-@@ -504,8 +534,14 @@
- 
-     element.setRenderer(newRenderer.get());
- 
-+#if OS(MACOS9)
-+    os9_wtf_trace("RTU: initializeStyle");
-+#endif
-     newRenderer->initializeStyle();
- 
-+#if OS(MACOS9)
-+    os9_wtf_trace("RTU: attach");
-+#endif
-     m_builder.attach(insertionPosition.parent(), WTFMove(newRenderer), insertionPosition.nextSibling());
- 
-     auto* textManipulationController = m_document.textManipulationControllerIfExists();
-@@ -566,6 +602,9 @@
+@@ -566,10 +571,19 @@
  {
      ASSERT(!textNode.renderer());
  
 +#if OS(MACOS9)
-+    os9_wtf_trace("RTU: createTextRenderer");
++    os9_wtf_trace("RTU: createTextRenderer start");
 +#endif
      auto& renderTreePosition = this->renderTreePosition();
      auto textRenderer = textNode.createTextRenderer(renderTreePosition.parent().style());
++#if OS(MACOS9)
++    os9_wtf_trace("RTU: after textNode.createTextRenderer");
++#endif
  
+     renderTreePosition.computeNextSibling(textNode);
++#if OS(MACOS9)
++    os9_wtf_trace("RTU: after computeNextSibling");
++#endif
+ 
+     if (!renderTreePosition.parent().isChildAllowed(*textRenderer, renderTreePosition.parent().style()))
+         return;
+@@ -589,7 +603,13 @@
+         return;
+     }
+ 
++#if OS(MACOS9)
++    os9_wtf_trace("RTU: before text attach");
++#endif
+     m_builder.attach(renderTreePosition.parent(), WTFMove(textRenderer), renderTreePosition.nextSibling());
++#if OS(MACOS9)
++    os9_wtf_trace("RTU: after text attach");
++#endif
+ 
+     auto* textManipulationController = m_document.textManipulationControllerIfExists();
+     if (UNLIKELY(textManipulationController))
+--- a/Source/WebCore/rendering/RenderText.cpp
++++ b/Source/WebCore/rendering/RenderText.cpp
+@@ -79,6 +79,11 @@
+ #include "SelectionGeometry.h"
+ #endif
+ 
++#if OS(MACOS9)
++#include <cstdio>
++extern "C" void os9_wtf_trace(const char*);
++#endif
++
+ namespace WebCore {
+ 
+ using namespace WTF::Unicode;
+@@ -302,6 +307,13 @@
+ 
+ void RenderText::initiateFontLoadingByAccessingGlyphDataAndComputeCanUseSimplifiedTextMeasuring(const String& textContent)
+ {
++#if OS(MACOS9)
++    {
++        char b[96];
++        std::snprintf(b, sizeof(b), "RT: initFont len=%u is8=%d", textContent.length(), textContent.is8Bit() ? 1 : 0);
++        os9_wtf_trace(b);
++    }
++#endif
+     auto& style = this->style();
+     auto& fontCascade = style.fontCascade();
+     // See webkit.org/b/252668
+@@ -316,7 +328,13 @@
+     }
+ #endif
+     auto whitespaceIsCollapsed = style.collapseWhiteSpace();
++#if OS(MACOS9)
++    os9_wtf_trace("RT: initFont before primaryFont");
++#endif
+     auto& primaryFont = fontCascade.primaryFont();
++#if OS(MACOS9)
++    os9_wtf_trace("RT: initFont after primaryFont");
++#endif
+     m_canUseSimplifiedTextMeasuring = *m_canUseSimplifiedTextMeasuring && !fontCascade.wordSpacing() && !fontCascade.letterSpacing() && !primaryFont.syntheticBoldOffset() && (&firstLineStyle() == &style || &fontCascade == &firstLineStyle().fontCascade());
+ 
+     if (*m_canUseSimplifiedTextMeasuring) {
+@@ -331,12 +349,23 @@
+     auto mayHaveStrongDirectionalityContent = !textContent.is8Bit();
+     // FIXME: Pre-warm glyph loading in FontCascade with the most common range.
+     std::bitset<256> hasSeen;
++#if OS(MACOS9)
++    unsigned traceIdx = 0;
++#endif
+     for (char32_t character : StringView(textContent).codePoints()) {
+         if (character < 256) {
+             if (hasSeen[character])
+                 continue;
+             hasSeen.set(character);
+         }
++#if OS(MACOS9)
++        if (traceIdx < 2 || character >= 0x80) {
++            char b[64];
++            std::snprintf(b, sizeof(b), "RT: glyph ch=0x%x", static_cast<unsigned>(character));
++            os9_wtf_trace(b);
++        }
++        ++traceIdx;
++#endif
+         auto glyphData = fontCascade.glyphDataForCharacter(character, false, fontVariant);
+         m_canUseSimplifiedTextMeasuring = *m_canUseSimplifiedTextMeasuring && WidthIterator::characterCanUseSimplifiedTextMeasuring(character, whitespaceIsCollapsed) && glyphData.isValid() && glyphData.font == &primaryFont;
+         m_hasPositionDependentContentWidth = *m_hasPositionDependentContentWidth || character == tabCharacter;
+@@ -346,6 +375,9 @@
+ 
+ void RenderText::styleDidChange(StyleDifference diff, const RenderStyle* oldStyle)
+ {
++#if OS(MACOS9)
++    os9_wtf_trace("RT: styleDidChange start");
++#endif
+     // There is no need to ever schedule repaints from a style change of a text run, since
+     // we already did this for the parent of the text run.
+     // We do have to schedule layouts, though, since a style change can force us to
+@@ -374,6 +406,9 @@
+     TextSecurity oldSecurity = oldStyle ? oldStyle->textSecurity() : TextSecurity::None;
+     if (needsResetText || oldTransform != newStyle.textTransform() || oldSecurity != newStyle.textSecurity())
+         RenderText::setText(originalText(), true);
++#if OS(MACOS9)
++    os9_wtf_trace("RT: styleDidChange done");
++#endif
+ }
+ 
+ void RenderText::removeAndDestroyTextBoxes()
