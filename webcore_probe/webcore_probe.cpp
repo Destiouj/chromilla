@@ -42,6 +42,8 @@ struct ProbeUI {
     FILE *log = nullptr;
 };
 
+static ProbeUI *g_probe_ui = nullptr;
+
 void ui_blit_gworld(ProbeUI &ui)
 {
     if (!ui.win || !ui.gworld)
@@ -121,11 +123,34 @@ void ui_pump_events(ProbeUI &ui, int max_iters)
     }
 }
 
+void ui_commit_log(ProbeUI &ui)
+{
+    if (ui.log) {
+        std::fflush(ui.log);
+        std::fclose(ui.log);
+        ui.log = std::fopen("WebCoreProbe.log", "a");
+    }
+}
+
 void ui_step_cb(const char *step, void *ctx)
 {
     auto *ui = static_cast<ProbeUI *>(ctx);
     ui_line(*ui, std::string("... ") + step);
+    ui_commit_log(*ui);
     ui_pump_events(*ui, 4);
+}
+
+void ui_serve_loop(ProbeUI &ui);
+
+void on_wtf_crash(const char *msg)
+{
+    if (!g_probe_ui)
+        return;
+    ui_line(*g_probe_ui, std::string("WTFCrash: ") + (msg ? msg : "(null)"));
+    ui_commit_log(*g_probe_ui);
+    if (g_probe_ui->http)
+        os9_http_log_set_status(g_probe_ui->http, 3, g_probe_ui->passed, g_probe_ui->failed + 1, 1);
+    ui_serve_loop(*g_probe_ui);
 }
 
 void ui_check(ProbeUI &ui, const char *name, bool ok, const std::string &detail = "")
@@ -224,6 +249,8 @@ int main()
     InitCursor();
 
     ProbeUI ui;
+    g_probe_ui = &ui;
+    os9_wtf_set_crash_handler(on_wtf_crash);
     ui.log = std::fopen("WebCoreProbe.log", "w");
     ui.http = os9_http_log_start(kHttpPort);
 
