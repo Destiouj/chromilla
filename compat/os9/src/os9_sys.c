@@ -179,3 +179,31 @@ long pathconf(const char *path, int name)
     errno = ENOSYS;
     return -1L;
 }
+
+int dup(int oldfd)
+{
+    (void)oldfd;
+    errno = ENOSYS;
+    return -1;
+}
+
+int access(const char *pathname, int mode)
+{
+    (void)mode;
+    if (!pathname) {
+        errno = EFAULT;
+        return -1;
+    }
+    struct stat st;
+    if (stat(pathname, &st) != 0) {
+        return -1;
+    }
+    return 0;
+}
+
+int rmdir(const char *pathname)
+{
+    (void)pathname;
+    errno = ENOSYS;
+    return -1;
+}
