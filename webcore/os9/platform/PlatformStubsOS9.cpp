@@ -300,6 +300,18 @@ static void upsertCookie(StoredCookie&& incoming, bool expired)
     }
 }
 
+static String trimAsciiWS(const String& s)
+{
+    unsigned len = s.length();
+    unsigned start = 0;
+    while (start < len && (s[start] == ' ' || s[start] == '\t' || s[start] == '\r' || s[start] == '\n'))
+        ++start;
+    unsigned end = len;
+    while (end > start && (s[end - 1] == ' ' || s[end - 1] == '\t' || s[end - 1] == '\r' || s[end - 1] == '\n'))
+        --end;
+    return s.substring(start, end - start);
+}
+
 static void parseAndStoreCookie(const URL& url, const String& header, bool fromDOM)
 {
     if (!url.isValid() || header.isEmpty())
@@ -311,26 +323,26 @@ static void parseAndStoreCookie(const URL& url, const String& header, bool fromD
     auto parts = header.split(';');
     if (parts.isEmpty())
         return;
-    String nv = parts[0].stripWhiteSpace();
+    String nv = trimAsciiWS(parts[0]);
     auto eq = nv.find('=');
     if (eq == notFound || eq == 0)
         return;
 
     StoredCookie c;
-    c.name = nv.left(eq).stripWhiteSpace();
-    c.value = nv.substring(eq + 1).stripWhiteSpace();
+    c.name = trimAsciiWS(nv.left(eq));
+    c.value = trimAsciiWS(nv.substring(eq + 1));
     c.domain = host;
     c.path = "/"_s;
     c.hostOnly = true;
     bool expired = false;
 
     for (size_t i = 1; i < parts.size(); ++i) {
-        String attr = parts[i].stripWhiteSpace();
+        String attr = trimAsciiWS(parts[i]);
         if (attr.isEmpty())
             continue;
         auto aeq = attr.find('=');
-        String k = (aeq == notFound ? attr : attr.left(aeq)).stripWhiteSpace().convertToASCIILowercase();
-        String v = (aeq == notFound ? emptyString() : attr.substring(aeq + 1)).stripWhiteSpace();
+        String k = trimAsciiWS(aeq == notFound ? attr : attr.left(aeq)).convertToASCIILowercase();
+        String v = trimAsciiWS(aeq == notFound ? emptyString() : attr.substring(aeq + 1));
         if (k == "domain"_s && !v.isEmpty()) {
             String dom = v.convertToASCIILowercase();
             while (dom.startsWith('.'))

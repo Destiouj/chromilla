@@ -43,7 +43,7 @@ public:
 
     void loadResourceSynchronously(FrameLoader& frameLoader, ResourceLoaderIdentifier, const ResourceRequest& request, ClientCredentialPolicy, const FetchOptions&, const HTTPHeaderMap&, ResourceError& error, ResourceResponse& response, Vector<uint8_t>& data) final
     {
-        ResourceHandle::platformLoadResourceSynchronously(
+        ResourceHandle::loadResourceSynchronously(
             frameLoader.networkingContext(),
             request,
             StoredCredentialsPolicy::Use,

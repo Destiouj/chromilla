@@ -20,6 +20,7 @@
 #include "FrameLoader.h"
 #include "FrameNetworkingContext.h"
 #include "GraphicsContextCairo.h"
+#include "HandleUserInputEventResult.h"
 #include "HistoryItem.h"
 #include "HitTestResult.h"
 #include "IntPoint.h"
@@ -41,6 +42,7 @@
 #include "ProcessWarming.h"
 #include "ProgressTracker.h"
 #include "ProgressTrackerClient.h"
+#include "RemoteFrameClient.h"
 #include "ResourceError.h"
 #include "ResourceRequest.h"
 #include "ResourceResponse.h"
@@ -361,7 +363,6 @@ public:
     }
 
     bool shouldClearReferrerOnHTTPSToHTTPRedirect() const final { return true; }
-    bool isAlwaysOnLoggingAllowed() const final { return false; }
     WebCore::NetworkStorageSession *storageSession() const final { return nullptr; }
 
 private:
@@ -377,7 +378,7 @@ struct ChromillaEngine {
     int width { 640 };
     int height { 420 };
     ChromillaEngineCallbacks cb { };
-    std::unique_ptr<WebCore::Page> page;
+    WTF::RefPtr<WebCore::Page> page;
     WebCore::LocalFrame *mainFrame { nullptr };
     bool dirty { true };
     bool isLoading { false };
@@ -964,9 +965,9 @@ public:
         return ChromillaNetworkingContext::create(m_frame);
     }
     void prefetchDNS(const WTF::String &) final { }
-    void sendH2Ping(const WTF::URL &url, WTF::CompletionHandler<void(WTF::Expected<WTF::Seconds, WebCore::ResourceError> &&)> &&cb) final
+    void sendH2Ping(const WTF::URL &url, WTF::CompletionHandler<void(Expected<WTF::Seconds, WebCore::ResourceError> &&)> &&cb) final
     {
-        cb(WTF::makeUnexpected(WebCore::ResourceError("OS9Network"_s, -1, url, "H2 ping unsupported"_s)));
+        cb(makeUnexpected(WebCore::ResourceError("OS9Network"_s, -1, url, "H2 ping unsupported"_s)));
     }
     void broadcastFrameRemovalToOtherProcesses() final { }
     void broadcastMainFrameURLChangeToOtherProcesses(const WTF::URL &) final { }
@@ -1055,7 +1056,7 @@ void chromilla_engine_destroy(ChromillaEngine *eng)
     }
     if (eng->mainFrame)
         eng->mainFrame->loader().stopAllLoaders();
-    eng->page.reset();
+    eng->page = nullptr;
     delete eng;
 }
 
@@ -1420,7 +1421,7 @@ int chromilla_engine_paint(ChromillaEngine *eng, uint8_t *argb_buf, int stride_b
 
     auto *view = eng->mainFrame->view();
     if (auto *doc = eng->mainFrame->document())
-        doc->updateLayoutIfNeeded();
+        doc->updateLayoutIgnorePendingStylesheets();
     view->updateLayoutAndStyleIfNeededRecursive();
 
     cairo_surface_t *surface = cairo_image_surface_create_for_data(

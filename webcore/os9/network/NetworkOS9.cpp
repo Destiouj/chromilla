@@ -41,7 +41,7 @@ constexpr uint16_t kMaxRedirects = 10;
 static void parseContentTypeHeader(const String& rawCT, String& outMime, String& outCharset)
 {
     outMime = extractMIMETypeFromMediaType(rawCT);
-    outCharset = extractCharsetFromMediaType(rawCT);
+    outCharset = extractCharsetFromMediaType(rawCT).toString();
     if (outMime.isEmpty())
         outMime = "application/octet-stream"_s;
 }
@@ -164,8 +164,8 @@ static void onNetResponse(void* ctx, int statusCode, const char* statusText, con
     } else {
         mime = guessMimeFromURL(reqURL);
     }
-    response.setMimeType(mime);
-    response.setTextEncodingName(charset);
+    response.setMimeType(String(mime));
+    response.setTextEncodingName(String(charset));
     response.setExpectedContentLength(contentLength);
 
     /* Handle HTTP redirects (301, 302, 303, 307, 308) */
@@ -371,7 +371,7 @@ static bool startHop(ActiveJob* job)
     for (const auto& p : hdrStorage)
         cHeaders.push_back({ p.first.c_str(), p.second.c_str() });
 
-    std::vector<uint8_t> bodyBytes = flattenFormData(job->currentRequest.httpBody());
+    std::vector<uint8_t> bodyBytes = flattenFormData(job->currentRequest.httpBody().get());
 
     Os9NetRequest nreq;
     std::memset(&nreq, 0, sizeof(nreq));
@@ -455,7 +455,7 @@ bool ResourceHandle::start()
             });
             return true;
         }
-        scheduleFailure(LoadFailure);
+        scheduleFailure(BlockedFailure);
         return true;
     }
 
@@ -506,7 +506,7 @@ void ResourceHandle::platformLoadResourceSynchronously(NetworkingContext*, const
     }
 
     CString methodCS = request.httpMethod().utf8();
-    std::vector<uint8_t> bodyBytes = flattenFormData(request.httpBody());
+    std::vector<uint8_t> bodyBytes = flattenFormData(request.httpBody().get());
 
     Os9NetRequest nreq;
     std::memset(&nreq, 0, sizeof(nreq));

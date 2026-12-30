@@ -107,7 +107,7 @@ static unsigned macModsToChromilla(unsigned short macMods)
 {
     unsigned m = 0;
     if (macMods & shiftKey)   m |= CHROMILLA_MOD_SHIFT;
-    if (macMods & controlKey) m |= CHROMILLA_MOD_CTRL;
+    if (macMods & ControlKey) m |= CHROMILLA_MOD_CTRL;
     if (macMods & optionKey)  m |= CHROMILLA_MOD_ALT;
     if (macMods & cmdKey)     m |= CHROMILLA_MOD_META;
     return m;
@@ -164,7 +164,7 @@ static void setUrlBarText(BrowserApp &app, const std::string &url)
     app.currentURL = url;
     if (!app.urlTE)
         return;
-    TESetText(url.data(), static_cast<long>(url.size()), app.urlTE);
+    TESetText(const_cast<char *>(url.data()), static_cast<long>(url.size()), app.urlTE);
     TESetSelect(static_cast<long>(url.size()), static_cast<long>(url.size()), app.urlTE);
     app.chromeDirty = true;
 }
@@ -834,7 +834,8 @@ int main()
 
     Rect wrect = { 44, 12, static_cast<short>(44 + app.winH), static_cast<short>(12 + app.winW) };
     static unsigned char kInitTitle[] = "\pChromilla — Classic Mac OS 9";
-    app.win = NewCWindow(nullptr, &wrect, kInitTitle, true, zoomDocProc,
+    /* procID 8 == zoomDocProc (standard resizable + zoomable Classic document window) */
+    app.win = NewCWindow(nullptr, &wrect, kInitTitle, true, 8,
                          reinterpret_cast<WindowPtr>(-1L), true, 0);
     if (!app.win)
         return 1;
