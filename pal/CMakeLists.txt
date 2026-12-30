@@ -117,7 +117,8 @@ if(TARGET WTF AND EXISTS "${WEBKIT_ROOT}/Source/WebCore/PAL/pal/CMakeLists.txt")
     )
     target_compile_options(PAL PRIVATE
         -std=gnu++20
-        -O2
+        -Os
+        -mminimal-toc
         -fno-strict-aliasing
         -fno-exceptions
         -fno-rtti

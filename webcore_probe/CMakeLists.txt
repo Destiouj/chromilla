@@ -36,8 +36,9 @@ if(TARGET WebCore AND TARGET JavaScriptCore AND TARGET PAL AND TARGET WTF)
     )
     target_compile_options(webcore_probe_render PRIVATE
         -std=gnu++20
-        -O2
+        -Os
         -mminimal-toc
+        -mlongcall
         -fno-exceptions
         -fno-rtti
         -Wno-attributes
