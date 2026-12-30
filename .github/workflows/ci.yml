@@ -433,19 +433,19 @@ jobs:
       - name: Restore Retro68 cache
         uses: actions/cache/restore@v4
         with:
-          path: /home/runner/.local/opt/retro68
+          path: ~/.local/opt/retro68
           key: retro68-${{ runner.os }}-${{ hashFiles('toolchain/build.sh') }}
           fail-on-cache-miss: true
       - name: Restore ICU PPC cache
         uses: actions/cache/restore@v4
         with:
-          path: /home/runner/.local/opt/icu-ppc
+          path: ~/.local/opt/icu-ppc
           key: icu-ppc-74.2-${{ runner.os }}-${{ hashFiles('tools/build-icu-ppc.sh', 'patches/icu/**') }}
           fail-on-cache-miss: true
       - name: Restore WebCore deps PPC cache
         uses: actions/cache/restore@v4
         with:
-          path: /home/runner/.local/opt/webcore-deps-ppc
+          path: ~/.local/opt/webcore-deps-ppc
           key: webcore-deps-ppc-${{ runner.os }}-${{ hashFiles('tools/build-webcore-deps-ppc.sh') }}
           fail-on-cache-miss: true
       - name: Restore WebCore ccache
@@ -468,9 +468,9 @@ jobs:
           tools/apply-webkit-patches.sh
       - name: Build Stage 3B-1 (libPAL.a + WebCoreDerivedSources)
         run: |
-          export RETRO68=/home/runner/.local/opt/retro68
-          export ICU_PPC=/home/runner/.local/opt/icu-ppc
-          export WEBCORE_DEPS_PPC=/home/runner/.local/opt/webcore-deps-ppc
+          export RETRO68="$HOME/.local/opt/retro68"
+          export ICU_PPC="$HOME/.local/opt/icu-ppc"
+          export WEBCORE_DEPS_PPC="$HOME/.local/opt/webcore-deps-ppc"
           mkdir -p "$CCACHE_DIR"
           ./build.sh webcore-gen -- -k 0
           ccache -s
