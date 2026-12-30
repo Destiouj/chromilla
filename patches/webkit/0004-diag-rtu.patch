@@ -1,0 +1,94 @@
+--- a/Source/WebCore/rendering/updating/RenderTreeUpdater.cpp
++++ b/Source/WebCore/rendering/updating/RenderTreeUpdater.cpp
+@@ -60,6 +60,11 @@
+ #include "ContentChangeObserver.h"
+ #endif
+ 
++#if OS(MACOS9)
++#include <cstdio>
++extern "C" void os9_wtf_trace(const char*);
++#endif
++
+ namespace WebCore {
+ 
+ RenderTreeUpdater::Parent::Parent(ContainerNode& root)
+@@ -114,10 +119,19 @@
+ 
+     m_styleUpdate = WTFMove(styleUpdate);
+ 
++#if OS(MACOS9)
++    os9_wtf_trace("RTU: updateRebuildRoots");
++#endif
+     updateRebuildRoots();
+ 
++#if OS(MACOS9)
++    os9_wtf_trace("RTU: updateRenderViewStyle");
++#endif
+     updateRenderViewStyle();
+ 
++#if OS(MACOS9)
++    os9_wtf_trace("RTU: roots loop");
++#endif
+     for (auto& root : m_styleUpdate->roots()) {
+         if (&root->document() != &m_document)
+             continue;
+@@ -127,11 +141,20 @@
+         updateRenderTree(*renderingRoot);
+     }
+ 
++#if OS(MACOS9)
++    os9_wtf_trace("RTU: quotes+counters");
++#endif
+     generatedContent().updateRemainingQuotes();
+     generatedContent().updateCounters();
+ 
++#if OS(MACOS9)
++    os9_wtf_trace("RTU: updateAfterDescendants");
++#endif
+     m_builder.updateAfterDescendants(renderView());
+ 
++#if OS(MACOS9)
++    os9_wtf_trace("RTU: commit done");
++#endif
+     m_styleUpdate = nullptr;
+ }
+ 
+@@ -494,6 +517,13 @@
+     if (!element.rendererIsNeeded(style))
+         return;
+ 
++#if OS(MACOS9)
++    {
++        char b[96];
++        std::snprintf(b, sizeof(b), "RTU: create <%s>", element.localName().string().utf8().data());
++        os9_wtf_trace(b);
++    }
++#endif
+     RenderTreePosition insertionPosition = computeInsertionPosition();
+     auto newRenderer = element.createElementRenderer(WTFMove(style), insertionPosition);
+     if (!newRenderer)
+@@ -504,8 +534,14 @@
+ 
+     element.setRenderer(newRenderer.get());
+ 
++#if OS(MACOS9)
++    os9_wtf_trace("RTU: initializeStyle");
++#endif
+     newRenderer->initializeStyle();
+ 
++#if OS(MACOS9)
++    os9_wtf_trace("RTU: attach");
++#endif
+     m_builder.attach(insertionPosition.parent(), WTFMove(newRenderer), insertionPosition.nextSibling());
+ 
+     auto* textManipulationController = m_document.textManipulationControllerIfExists();
+@@ -566,6 +602,9 @@
+ {
+     ASSERT(!textNode.renderer());
+ 
++#if OS(MACOS9)
++    os9_wtf_trace("RTU: createTextRenderer");
++#endif
+     auto& renderTreePosition = this->renderTreePosition();
+     auto textRenderer = textNode.createTextRenderer(renderTreePosition.parent().style());
+ 
