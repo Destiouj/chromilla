@@ -24,13 +24,13 @@
 
 #include <wtf/HashMap.h>
 #include <wtf/NeverDestroyed.h>
+#include <wtf/Vector.h>
 #include <wtf/text/CString.h>
+#include <wtf/text/StringBuilder.h>
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <string>
-#include <vector>
 
 namespace WebCore {
 
@@ -59,14 +59,14 @@ static String guessMimeFromURL(const URL& url)
     return "application/octet-stream"_s;
 }
 
-static std::vector<uint8_t> flattenFormData(const FormData* formData)
+static Vector<uint8_t> flattenFormData(const FormData* formData)
 {
-    std::vector<uint8_t> out;
+    Vector<uint8_t> out;
     if (!formData)
         return out;
     for (const auto& elem : formData->elements()) {
         if (const auto* bytes = std::get_if<Vector<uint8_t>>(&elem.data)) {
-            out.insert(out.end(), bytes->begin(), bytes->end());
+            out.appendVector(*bytes);
         }
     }
     return out;
@@ -336,42 +336,35 @@ static bool startHop(ActiveJob* job)
         return false;
     }
 
-    std::string pathStr;
-    CString pathCS = url.path().toString().utf8();
-    if (pathCS.length() > 0)
-        pathStr.assign(pathCS.data(), pathCS.length());
+    StringBuilder pathBuilder;
+    if (!url.path().isEmpty())
+        pathBuilder.append(url.path());
     else
-        pathStr = "/";
-    if (url.hasQuery()) {
-        CString qCS = url.query().toString().utf8();
-        pathStr.push_back('?');
-        pathStr.append(qCS.data(), qCS.length());
-    }
+        pathBuilder.append('/');
+    if (url.hasQuery())
+        pathBuilder.append('?', url.query());
+    CString pathCS = pathBuilder.toString().utf8();
 
     CString methodCS = job->currentRequest.httpMethod().utf8();
-    std::vector<std::pair<std::string, std::string>> hdrStorage;
+    Vector<std::pair<CString, CString>> hdrStorage;
     bool hasCookieHeader = false;
     for (const auto& kv : job->currentRequest.httpHeaderFields()) {
-        CString k = kv.key.utf8();
-        CString v = kv.value.utf8();
         if (equalLettersIgnoringASCIICase(kv.key, "cookie"_s))
             hasCookieHeader = true;
-        hdrStorage.emplace_back(std::string(k.data(), k.length()), std::string(v.data(), v.length()));
+        hdrStorage.append({ kv.key.utf8(), kv.value.utf8() });
     }
     if (!hasCookieHeader) {
         String cookieVal = os9CookieHeaderForURL(url, true);
-        if (!cookieVal.isEmpty()) {
-            CString cv = cookieVal.utf8();
-            hdrStorage.emplace_back("Cookie", std::string(cv.data(), cv.length()));
-        }
+        if (!cookieVal.isEmpty())
+            hdrStorage.append({ CString("Cookie"), cookieVal.utf8() });
     }
 
-    std::vector<Os9NetHeader> cHeaders;
-    cHeaders.reserve(hdrStorage.size());
+    Vector<Os9NetHeader> cHeaders;
+    cHeaders.reserveInitialCapacity(hdrStorage.size());
     for (const auto& p : hdrStorage)
-        cHeaders.push_back({ p.first.c_str(), p.second.c_str() });
+        cHeaders.uncheckedAppend({ p.first.data(), p.second.data() });
 
-    std::vector<uint8_t> bodyBytes = flattenFormData(job->currentRequest.httpBody().get());
+    Vector<uint8_t> bodyBytes = flattenFormData(job->currentRequest.httpBody().get());
 
     Os9NetRequest nreq;
     std::memset(&nreq, 0, sizeof(nreq));
@@ -379,10 +372,10 @@ static bool startHop(ActiveJob* job)
     nreq.scheme = schemeCS.data();
     nreq.host = hostCS.data();
     nreq.port = url.port().value_or(0);
-    nreq.path = pathStr.c_str();
-    nreq.headers = cHeaders.empty() ? nullptr : cHeaders.data();
+    nreq.path = pathCS.data();
+    nreq.headers = cHeaders.isEmpty() ? nullptr : cHeaders.data();
     nreq.header_count = cHeaders.size();
-    nreq.body = bodyBytes.empty() ? nullptr : bodyBytes.data();
+    nreq.body = bodyBytes.isEmpty() ? nullptr : bodyBytes.data();
     nreq.body_len = bodyBytes.size();
     nreq.timeout_ms = 30000;
 
@@ -493,20 +486,17 @@ void ResourceHandle::platformLoadResourceSynchronously(NetworkingContext*, const
 
     CString schemeCS = url.protocol().toString().utf8();
     CString hostCS = url.host().toString().utf8();
-    std::string pathStr;
-    CString pathCS = url.path().toString().utf8();
-    if (pathCS.length() > 0)
-        pathStr.assign(pathCS.data(), pathCS.length());
+    StringBuilder pathBuilder;
+    if (!url.path().isEmpty())
+        pathBuilder.append(url.path());
     else
-        pathStr = "/";
-    if (url.hasQuery()) {
-        CString qCS = url.query().toString().utf8();
-        pathStr.push_back('?');
-        pathStr.append(qCS.data(), qCS.length());
-    }
+        pathBuilder.append('/');
+    if (url.hasQuery())
+        pathBuilder.append('?', url.query());
+    CString pathCS = pathBuilder.toString().utf8();
 
     CString methodCS = request.httpMethod().utf8();
-    std::vector<uint8_t> bodyBytes = flattenFormData(request.httpBody().get());
+    Vector<uint8_t> bodyBytes = flattenFormData(request.httpBody().get());
 
     Os9NetRequest nreq;
     std::memset(&nreq, 0, sizeof(nreq));
@@ -514,8 +504,8 @@ void ResourceHandle::platformLoadResourceSynchronously(NetworkingContext*, const
     nreq.scheme = schemeCS.data();
     nreq.host = hostCS.data();
     nreq.port = url.port().value_or(0);
-    nreq.path = pathStr.c_str();
-    nreq.body = bodyBytes.empty() ? nullptr : bodyBytes.data();
+    nreq.path = pathCS.data();
+    nreq.body = bodyBytes.isEmpty() ? nullptr : bodyBytes.data();
     nreq.body_len = bodyBytes.size();
     nreq.timeout_ms = 20000;
 

@@ -40,6 +40,7 @@ int saturatedDifference<int>(int a, int b)
 #include "Element.h"
 #include "GraphicsLayer.h"
 #include "NetworkStorageSession.h"
+#include "NetworkingContext.h"
 #include "OS9LoaderStrategy.h"
 #include "Pasteboard.h"
 #include "PasteboardContext.h"
@@ -416,6 +417,14 @@ void os9ClearAllCookies()
 {
     cookieStore().clear();
 }
+
+NetworkStorageSession::NetworkStorageSession(PAL::SessionID sessionID, NetworkingContext* context)
+    : m_sessionID(sessionID)
+    , m_context(context)
+{
+}
+
+NetworkStorageSession::~NetworkStorageSession() = default;
 
 void NetworkStorageSession::setCookie(const Cookie& cookie)
 {

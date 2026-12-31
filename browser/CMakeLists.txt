@@ -35,7 +35,7 @@ if(TARGET WebCore AND TARGET JavaScriptCore AND TARGET PAL AND TARGET WTF)
     )
     target_compile_options(chromilla_engine PRIVATE
         -std=gnu++20
-        -Os
+        -O2
         -mminimal-toc
         -fno-exceptions
         -fno-rtti
