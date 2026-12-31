@@ -101,13 +101,15 @@ extern pascal OSErr UnholdMemory(void *address, unsigned long count);
 /* ---- Constants & State ---- */
 
 enum {
-    kMaxConns = 16,
+    kMaxConns = 24,
     kDnsCacheSize = 64,
     kDnsTtlTicks = 60 * 300,      /* 5 minutes at 60 ticks/sec */
+    kTlsCacheSize = 8,
+    kTlsTtlTicks = 60 * 600,      /* 10 minutes at 60 ticks/sec */
     kDefaultTimeoutMs = 30000,
     kMaxRespHdrBytes = 32768,
     kMaxRespHeaders = 96,
-    kIoBufSize = 4096
+    kIoBufSize = 16384
 };
 
 typedef enum {
@@ -139,6 +141,14 @@ typedef struct DnsCacheEntry {
     UInt32 addr;
     unsigned long expires_tick;
 } DnsCacheEntry;
+
+typedef struct TlsSessionEntry {
+    char host[256];
+    uint16_t port;
+    uint8_t valid;
+    unsigned long expires_tick;
+    mbedtls_ssl_session sess;
+} TlsSessionEntry;
 
 typedef struct NetConn {
     /* Written by Open Transport deferred-task notifiers (held in memory!) */
@@ -177,9 +187,20 @@ typedef struct NetConn {
     Os9OtCall connect_call;
 
     char host[256];
+    char path_short[64];
     uint16_t port;
     unsigned long deadline_tick;
     unsigned long last_activity_tick;
+
+    /* Per-request performance timing (ticks, 60 ticks/sec) */
+    unsigned long t_start;
+    unsigned long t_dns_done;
+    unsigned long t_tcp_done;
+    unsigned long t_tls_done;
+    unsigned long t_hdrs_done;
+    uint32_t raw_bytes_rx;
+    uint8_t tls_cache_hit;
+    uint8_t is_internal_log;
 
     /* Request buffer */
     uint8_t *req_buf;
@@ -216,6 +237,8 @@ typedef struct Os9NetState {
     NetConn conns[kMaxConns];
     DnsCacheEntry dns_cache[kDnsCacheSize];
     int dns_next_evict;
+    TlsSessionEntry tls_cache[kTlsCacheSize];
+    int tls_next_evict;
     Os9NetStats stats;
     Os9NetLogFn log_fn;
     int inited;
@@ -224,6 +247,8 @@ typedef struct Os9NetState {
 } Os9NetState;
 
 static Os9NetState *g_net = NULL;
+static uint8_t s_io_buf[kIoBufSize];
+static uint8_t s_inflate_buf[kIoBufSize];
 
 static void ot_barrier(void)
 {
@@ -358,6 +383,7 @@ static long tcp_raw_recv(NetConn *c, uint8_t *buf, size_t cap)
     Os9OtResult r = OTRcv(c->ep, buf, (UInt32)cap, &flags);
     if (r > 0) {
         if (g_net) g_net->stats.bytes_received += (uint32_t)r;
+        c->raw_bytes_rx += (uint32_t)r;
         c->last_activity_tick = (unsigned long)TickCount();
         return r;
     }
@@ -505,6 +531,97 @@ static void dns_cache_store(const char *host, UInt32 addr)
     e->expires_tick = exp;
 }
 
+static int tls_cache_lookup(const char *host, uint16_t port, mbedtls_ssl_context *ssl)
+{
+    if (!g_net || !host || !host[0]) return 0;
+    unsigned long now = (unsigned long)TickCount();
+    for (int i = 0; i < kTlsCacheSize; ++i) {
+        TlsSessionEntry *e = &g_net->tls_cache[i];
+        if (e->valid && e->port == port && (long)(e->expires_tick - now) > 0 &&
+            ascii_casecmp(e->host, host) == 0) {
+            if (mbedtls_ssl_set_session(ssl, &e->sess) == 0) {
+                g_net->stats.tls_cache_hits++;
+                return 1;
+            }
+            return 0;
+        }
+    }
+    g_net->stats.tls_cache_misses++;
+    return 0;
+}
+
+static void tls_cache_store(const char *host, uint16_t port, const mbedtls_ssl_context *ssl)
+{
+    if (!g_net || !host || !host[0]) return;
+    int slot = -1;
+    for (int i = 0; i < kTlsCacheSize; ++i) {
+        if (g_net->tls_cache[i].valid && g_net->tls_cache[i].port == port &&
+            ascii_casecmp(g_net->tls_cache[i].host, host) == 0) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        slot = g_net->tls_next_evict;
+        g_net->tls_next_evict = (g_net->tls_next_evict + 1) % kTlsCacheSize;
+    }
+    TlsSessionEntry *e = &g_net->tls_cache[slot];
+    if (e->valid) {
+        mbedtls_ssl_session_free(&e->sess);
+        e->valid = 0;
+    }
+    mbedtls_ssl_session_init(&e->sess);
+    if (mbedtls_ssl_get_session(ssl, &e->sess) == 0) {
+        snprintf(e->host, sizeof(e->host), "%s", host);
+        e->port = port;
+        e->expires_tick = (unsigned long)TickCount() + (unsigned long)kTlsTtlTicks;
+        e->valid = 1;
+    } else {
+        mbedtls_ssl_session_free(&e->sess);
+    }
+}
+
+static void tls_cache_clear(void)
+{
+    if (!g_net) return;
+    for (int i = 0; i < kTlsCacheSize; ++i) {
+        if (g_net->tls_cache[i].valid) {
+            mbedtls_ssl_session_free(&g_net->tls_cache[i].sess);
+            g_net->tls_cache[i].valid = 0;
+        }
+    }
+}
+
+static unsigned long ticks_to_ms(unsigned long dt)
+{
+    return (dt * 1000UL + 30UL) / 60UL;
+}
+
+static void log_conn_perf(const NetConn *c, int failed, int err_code)
+{
+    if (!g_net || c->is_internal_log)
+        return;
+    unsigned long now = (unsigned long)TickCount();
+    unsigned long dns_ms = c->t_dns_done ? ticks_to_ms(c->t_dns_done - c->t_start) : 0;
+    unsigned long tcp_base = c->t_dns_done ? c->t_dns_done : c->t_start;
+    unsigned long tcp_ms = c->t_tcp_done ? ticks_to_ms(c->t_tcp_done - tcp_base) : 0;
+    unsigned long tls_ms = (c->use_tls && c->t_tls_done && c->t_tcp_done)
+        ? ticks_to_ms(c->t_tls_done - c->t_tcp_done) : 0;
+    unsigned long ttfb_ms = c->t_hdrs_done ? ticks_to_ms(c->t_hdrs_done - c->t_start) : 0;
+    unsigned long tot_ms = ticks_to_ms(now - c->t_start);
+    if (failed) {
+        net_log("PERF net: FAIL %s %s err=%d dns=%lu tcp=%lu tls=%lu%c tot=%lu raw=%lu",
+                c->host, c->path_short, err_code, dns_ms, tcp_ms, tls_ms,
+                c->use_tls ? (c->tls_cache_hit ? 'R' : 'N') : '-',
+                tot_ms, (unsigned long)c->raw_bytes_rx);
+    } else {
+        net_log("PERF net: %s %s st=%d dns=%lu tcp=%lu tls=%lu%c ttfb=%lu tot=%lu rx=%lld raw=%lu",
+                c->host, c->path_short, c->status_code, dns_ms, tcp_ms, tls_ms,
+                c->use_tls ? (c->tls_cache_hit ? 'R' : 'N') : '-',
+                ttfb_ms, tot_ms, (long long)c->body_received, (unsigned long)c->raw_bytes_rx);
+    }
+}
+
 static uint32_t make_handle(uint8_t gen, int idx)
 {
     return ((uint32_t)gen << 8) | (uint32_t)(idx + 1);
@@ -576,6 +693,7 @@ static void conn_fail(NetConn *c, int err_code, const char *msg)
     Os9NetErrorFn on_err = c->cb.on_error;
     void *ctx = c->cb.ctx;
     if (g_net) g_net->stats.requests_failed++;
+    log_conn_perf(c, 1, err_code);
     net_log("os9_net: FAIL %s:%u err=%d (%s)", c->host, (unsigned)c->port, err_code, msg ? msg : "");
     conn_cleanup_resources(c, 1);
     if (on_err)
@@ -587,6 +705,7 @@ static void conn_finish(NetConn *c)
     Os9NetFinishFn on_fin = c->cb.on_finish;
     void *ctx = c->cb.ctx;
     if (g_net) g_net->stats.requests_completed++;
+    log_conn_perf(c, 0, 0);
     conn_cleanup_resources(c, 0);
     if (on_fin)
         on_fin(ctx);
@@ -610,18 +729,17 @@ static int deliver_raw_body(NetConn *c, const uint8_t *data, size_t len)
     }
 
     /* Streaming zlib inflate (handles both gzip and deflate via wbits = 47) */
-    uint8_t out[kIoBufSize];
     c->zs.next_in = (Bytef *)data;
     c->zs.avail_in = (uInt)len;
     while (c->zs.avail_in > 0) {
-        c->zs.next_out = out;
-        c->zs.avail_out = sizeof(out);
+        c->zs.next_out = s_inflate_buf;
+        c->zs.avail_out = sizeof(s_inflate_buf);
         int zr = inflate(&c->zs, Z_NO_FLUSH);
-        size_t produced = sizeof(out) - c->zs.avail_out;
+        size_t produced = sizeof(s_inflate_buf) - c->zs.avail_out;
         if (produced > 0) {
             uint8_t saved_gen = c->gen;
             c->in_callback = 1;
-            c->cb.on_data(c->cb.ctx, out, produced);
+            c->cb.on_data(c->cb.ctx, s_inflate_buf, produced);
             c->in_callback = 0;
             if (c->state == ST_FREE || c->gen != saved_gen)
                 return -1;
@@ -818,6 +936,7 @@ static int parse_and_deliver_headers(NetConn *c, size_t header_end_pos)
     }
 
     c->headers_delivered = 1;
+    c->t_hdrs_done = (unsigned long)TickCount();
 
     uint8_t saved_gen = c->gen;
     if (c->cb.on_response) {
@@ -937,6 +1056,8 @@ static int start_tls_handshake(NetConn *c)
     if (!parse_ipv4(c->host, &dummy)) {
         mbedtls_ssl_set_hostname(&c->ssl, c->host);
     }
+    /* Reuse cached TLS session for this host:port when available (avoids repeated ECDHE/RSA). */
+    c->tls_cache_hit = tls_cache_lookup(c->host, c->port, &c->ssl) ? 1 : 0;
     mbedtls_ssl_set_bio(&c->ssl, c, tls_bio_send, tls_bio_recv, NULL);
     c->state = ST_TLS_HANDSHAKE;
     return 0;
@@ -1011,6 +1132,7 @@ static void step_conn(NetConn *c, unsigned long now_tick)
                 return;
             }
             dns_cache_store(c->host, ip);
+            c->t_dns_done = now_tick;
             c->last_activity_tick = now_tick;
             start_tcp_open(c, ip);
         }
@@ -1073,6 +1195,7 @@ static void step_conn(NetConn *c, unsigned long now_tick)
                 conn_fail(c, (int)e, "OTRcvConnect failed");
                 return;
             }
+            c->t_tcp_done = now_tick;
             c->last_activity_tick = now_tick;
             if (c->use_tls) {
                 start_tls_handshake(c);
@@ -1090,7 +1213,9 @@ static void step_conn(NetConn *c, unsigned long now_tick)
     case ST_TLS_HANDSHAKE: {
         int rc = mbedtls_ssl_handshake(&c->ssl);
         if (rc == 0) {
+            c->t_tls_done = now_tick;
             c->last_activity_tick = now_tick;
+            tls_cache_store(c->host, c->port, &c->ssl);
             c->state = ST_SEND_REQ;
         } else if (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) {
             /* Keep polling */
@@ -1104,7 +1229,7 @@ static void step_conn(NetConn *c, unsigned long now_tick)
     }
 
     case ST_SEND_REQ: {
-        for (int tries = 0; tries < 4 && c->req_sent < c->req_len; ++tries) {
+        for (int tries = 0; tries < 8 && c->req_sent < c->req_len; ++tries) {
             long r = conn_send(c, c->req_buf + c->req_sent, c->req_len - c->req_sent);
             if (r > 0) {
                 c->req_sent += (size_t)r;
@@ -1126,11 +1251,10 @@ static void step_conn(NetConn *c, unsigned long now_tick)
     }
 
     case ST_RECV_HDRS: {
-        uint8_t tmp[4096];
-        for (int tries = 0; tries < 4; ++tries) {
-            long r = conn_recv(c, tmp, sizeof(tmp));
+        for (int tries = 0; tries < 8; ++tries) {
+            long r = conn_recv(c, s_io_buf, sizeof(s_io_buf));
             if (r > 0) {
-                if (c->hdr_len + (size_t)r > kMaxRespHdrBytes + sizeof(tmp)) {
+                if (c->hdr_len + (size_t)r > kMaxRespHdrBytes + sizeof(s_io_buf)) {
                     conn_fail(c, -6, "Response headers too large");
                     return;
                 }
@@ -1145,7 +1269,7 @@ static void step_conn(NetConn *c, unsigned long now_tick)
                     c->hdr_buf = nb;
                     c->hdr_cap = ncap;
                 }
-                memcpy(c->hdr_buf + c->hdr_len, tmp, (size_t)r);
+                memcpy(c->hdr_buf + c->hdr_len, s_io_buf, (size_t)r);
                 c->hdr_len += (size_t)r;
 
                 /* Scan for "\r\n\r\n" */
@@ -1175,11 +1299,10 @@ static void step_conn(NetConn *c, unsigned long now_tick)
     }
 
     case ST_RECV_BODY: {
-        uint8_t tmp[kIoBufSize];
-        for (int tries = 0; tries < 6; ++tries) {
-            long r = conn_recv(c, tmp, sizeof(tmp));
+        for (int tries = 0; tries < 16; ++tries) {
+            long r = conn_recv(c, s_io_buf, sizeof(s_io_buf));
             if (r > 0) {
-                int done = process_body_bytes(c, tmp, (size_t)r);
+                int done = process_body_bytes(c, s_io_buf, (size_t)r);
                 if (done < 0) return; /* cancelled */
                 if (done > 0) {
                     conn_finish(c);
@@ -1267,6 +1390,7 @@ void os9_net_shutdown(void)
         if (g_net->conns[i].state != ST_FREE)
             conn_cleanup_resources(&g_net->conns[i], 0);
     }
+    tls_cache_clear();
     if (g_net->inited) {
         os9_ot_client_release();
         g_net->inited = 0;
@@ -1381,15 +1505,20 @@ uint32_t os9_net_start(const Os9NetRequest *req, const Os9NetCallbacks *cb)
 
     unsigned long now = (unsigned long)TickCount();
     uint32_t tmo_ms = req->timeout_ms ? req->timeout_ms : kDefaultTimeoutMs;
+    c->t_start = now;
     c->last_activity_tick = now;
     c->deadline_tick = now + (unsigned long)((tmo_ms * 60u) / 1000u);
+    snprintf(c->path_short, sizeof(c->path_short), "%s", path);
+    c->is_internal_log = (strcmp(path, "/log") == 0 || strcmp(path, "/snapshot") == 0) ? 1 : 0;
     g_net->stats.requests_started++;
 
-    net_log("os9_net: %s %s://%s:%u%s", method, is_https ? "https" : "http", c->host, (unsigned)port, path);
+    if (!c->is_internal_log)
+        net_log("os9_net: %s %s://%s:%u%s", method, is_https ? "https" : "http", c->host, (unsigned)port, path);
 
     /* Fast path: IPv4 literal or DNS cache hit */
     UInt32 ip = 0;
     if (parse_ipv4(c->host, &ip) || dns_cache_lookup(c->host, &ip)) {
+        c->t_dns_done = now;
         if (start_tcp_open(c, ip) != 0)
             return 0;
         return make_handle(gen, idx);

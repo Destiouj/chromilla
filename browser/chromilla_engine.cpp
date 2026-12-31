@@ -69,6 +69,7 @@
 #include <wtf/MainThread.h>
 #include <wtf/RunLoop.h>
 #include <wtf/Threading.h>
+#include <wtf/MonotonicTime.h>
 #include <wtf/URL.h>
 #include <wtf/WallTime.h>
 #include <wtf/text/CString.h>
@@ -1626,10 +1627,12 @@ int chromilla_engine_paint(ChromillaEngine *eng, uint8_t *argb_buf, int stride_b
     if (!eng || !eng->mainFrame || !eng->mainFrame->view() || !argb_buf || !eng->dirty)
         return 0;
 
+    auto t0 = WTF::MonotonicTime::now();
     auto *view = eng->mainFrame->view();
     if (auto *doc = eng->mainFrame->document())
         doc->updateLayoutIgnorePendingStylesheets();
     view->updateLayoutAndStyleIfNeededRecursive();
+    auto tLayout = WTF::MonotonicTime::now();
 
     WebCore::IntRect paintRect = eng->dirtyRect;
     WebCore::IntRect fullRect(0, 0, eng->width, eng->height);
@@ -1668,15 +1671,19 @@ int chromilla_engine_paint(ChromillaEngine *eng, uint8_t *argb_buf, int stride_b
     view->paint(gc, paintRect);
     cairo_surface_flush(surface);
 
+    auto tCairo = WTF::MonotonicTime::now();
+    int layMs = static_cast<int>((tLayout - t0).milliseconds());
+    int crMs = static_cast<int>((tCairo - tLayout).milliseconds());
+
     int surfSt = static_cast<int>(cairo_surface_status(surface));
     int crSt = static_cast<int>(cairo_status(cr));
     cairo_destroy(cr);
     cairo_surface_destroy(surface);
 
-    /* Sample painted buffer so remote log shows whether fills/text actually drew */
+    /* Sample painted buffer so remote log shows timing and whether fills/text actually drew */
     static unsigned s_paintCount = 0;
     s_paintCount++;
-    if (s_paintCount <= 6 || (s_paintCount % 10) == 0) {
+    if (s_paintCount <= 6 || (s_paintCount % 10) == 0 || (layMs + crMs) >= 100) {
         int px0 = paintRect.x(), py0 = paintRect.y();
         int pw = paintRect.width(), ph = paintRect.height();
         int nonWhite = 0, total = 0;
@@ -1694,13 +1701,12 @@ int chromilla_engine_paint(ChromillaEngine *eng, uint8_t *argb_buf, int stride_b
             return static_cast<unsigned long>(
                 *reinterpret_cast<const uint32_t *>(argb_buf + static_cast<size_t>(y * stride_bytes) + static_cast<size_t>(x * 4)));
         };
-        char pbuf[256];
+        char pbuf[288];
         std::snprintf(pbuf, sizeof(pbuf),
-                      "PAINT #%u rect=%d,%d %dx%d nonWhite=%d/%d px[tl=%08lx mid=%08lx q=%08lx] st=%d/%d url=%s",
-                      s_paintCount, px0, py0, pw, ph, nonWhite, total,
+                      "PERF paint #%u: lay=%dms cr=%dms rect=%d,%d %dx%d nw=%d/%d px[tl=%08lx mid=%08lx] st=%d/%d url=%s",
+                      s_paintCount, layMs, crMs, px0, py0, pw, ph, nonWhite, total,
                       pxAt(px0 + 4, py0 + 4),
                       pxAt(px0 + pw / 2, py0 + ph / 2),
-                      pxAt(px0 + pw / 4, py0 + ph / 4),
                       surfSt, crSt,
                       eng->currentURL.c_str());
         eng->emitLog(pbuf);

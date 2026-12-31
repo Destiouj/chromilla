@@ -98,13 +98,23 @@ void Font::platformInit()
                 if (auto* OS2Table = static_cast<TT_OS2*>(FT_Get_Sfnt_Table(freeTypeFace, ft_sfnt_os2))) {
                     const FT_Short kUseTypoMetricsMask = 1 << 7;
                     double yscale = (freeTypeFace->size->metrics.y_scale / 65536.0) / 64.0;
-                    if (OS2Table->fsSelection & kUseTypoMetricsMask) {
-                        ascent = narrowPrecisionToFloat(yscale * OS2Table->sTypoAscender);
-                        descent = -narrowPrecisionToFloat(yscale * OS2Table->sTypoDescender);
-                        lineGap = narrowPrecisionToFloat(yscale * OS2Table->sTypoLineGap);
+                    if (yscale <= 0.0 && unitsPerEm && unitsPerEm.value())
+                        yscale = static_cast<double>(scaledFontScaleFactor(fontWithoutMetricsHinting.get())) / static_cast<double>(unitsPerEm.value());
+                    if (yscale > 0.0) {
+                        if (OS2Table->fsSelection & kUseTypoMetricsMask) {
+                            float typoAsc = narrowPrecisionToFloat(yscale * OS2Table->sTypoAscender);
+                            float typoDesc = -narrowPrecisionToFloat(yscale * OS2Table->sTypoDescender);
+                            if (typoAsc > 0.0f || typoDesc > 0.0f) {
+                                ascent = typoAsc;
+                                descent = typoDesc;
+                                lineGap = narrowPrecisionToFloat(yscale * OS2Table->sTypoLineGap);
+                            }
+                        }
+                        if (OS2Table->sCapHeight > 0)
+                            capHeight = narrowPrecisionToFloat(yscale * OS2Table->sCapHeight);
+                        if (OS2Table->sxHeight > 0)
+                            xHeight = narrowPrecisionToFloat(yscale * OS2Table->sxHeight);
                     }
-                    capHeight = narrowPrecisionToFloat(yscale * OS2Table->sCapHeight);
-                    xHeight = narrowPrecisionToFloat(yscale * OS2Table->sxHeight);
                 }
 
                 if (unitsPerEm) {

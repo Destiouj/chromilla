@@ -58,6 +58,8 @@ typedef struct Os9NetStats {
     uint32_t active_requests;
     uint32_t dns_cache_hits;
     uint32_t dns_lookups;
+    uint32_t tls_cache_hits;
+    uint32_t tls_cache_misses;
     uint32_t bytes_sent;
     uint32_t bytes_received;
     long last_ot_error;

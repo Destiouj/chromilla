@@ -86,6 +86,8 @@ struct BrowserApp {
     unsigned long lastPaintTicks { 0 };
     unsigned long lastHoverTicks { 0 };
     unsigned long lastScrollSyncTicks { 0 };
+    unsigned long loadStartTicks { 0 };
+    Os9NetStats loadStartStats { };
     bool chromeDirty { true };
 
     /* Remote auto-upload logger -> tools/log_server.py (default 10.0.2.2:8088 for QEMU SLIRP) */
@@ -685,13 +687,14 @@ static void paintAndBlitIfDirty(BrowserApp &app, bool force)
     if (!force && !chromilla_engine_is_dirty(app.engine))
         return;
     /* Pace repaints so software Cairo doesn't starve the emulator CPU or networking */
-    unsigned long minInterval = app.isLoading ? 18u : 6u;
+    unsigned long minInterval = app.isLoading ? 48u : 6u;
     if (!force && (now - app.lastPaintTicks) < minInterval)
         return;
     app.lastPaintTicks = now;
 
     int px = 0, py = 0, pw = 0, ph = 0;
     if (chromilla_engine_paint(app.engine, app.framebuffer.data(), app.fbStride, &px, &py, &pw, &ph)) {
+        unsigned long tBlit0 = static_cast<unsigned long>(TickCount());
         PixMapHandle pm = GetGWorldPixMap(app.gworld);
         if (LockPixels(pm)) {
             uint8_t *dstBase = reinterpret_cast<uint8_t *>(GetPixBaseAddr(pm));
@@ -708,6 +711,13 @@ static void paintAndBlitIfDirty(BrowserApp &app, bool force)
             UnlockPixels(pm);
         }
         blitViewportRect(app, px, py, pw, ph);
+        unsigned long blitTicks = static_cast<unsigned long>(TickCount()) - tBlit0;
+        if (blitTicks >= 3u) {
+            char bbuf[96];
+            std::snprintf(bbuf, sizeof(bbuf), "PERF blit: %lums rect=%dx%d",
+                          (blitTicks * 1000UL + 30UL) / 60UL, pw, ph);
+            logMsg(app, bbuf);
+        }
         syncScrollbar(app);
     }
 }
@@ -744,10 +754,34 @@ static void cbOnProgress(void *ctx, double progress, int is_loading)
     app->progress = progress;
     app->isLoading = (is_loading != 0);
     app->chromeDirty = true;
+    if (!wasLoading && app->isLoading) {
+        app->loadStartTicks = static_cast<unsigned long>(TickCount());
+        os9_net_get_stats(&app->loadStartStats);
+    }
     if (wasLoading && !app->isLoading && app->engine) {
+        unsigned long dtTicks = static_cast<unsigned long>(TickCount()) - app->loadStartTicks;
+        unsigned long totMs = (dtTicks * 1000UL + 30UL) / 60UL;
+        Os9NetStats endStats;
+        os9_net_get_stats(&endStats);
+        char pbuf[256];
+        std::snprintf(pbuf, sizeof(pbuf),
+                      "PERF load: tot=%lums req=%lu ok=%lu fail=%lu dns=%lu dnsHit=%lu tlsHit=%lu tlsMiss=%lu rx=%luKB tx=%luKB url=%s",
+                      totMs,
+                      static_cast<unsigned long>(endStats.requests_started - app->loadStartStats.requests_started),
+                      static_cast<unsigned long>(endStats.requests_completed - app->loadStartStats.requests_completed),
+                      static_cast<unsigned long>(endStats.requests_failed - app->loadStartStats.requests_failed),
+                      static_cast<unsigned long>(endStats.dns_lookups - app->loadStartStats.dns_lookups),
+                      static_cast<unsigned long>(endStats.dns_cache_hits - app->loadStartStats.dns_cache_hits),
+                      static_cast<unsigned long>(endStats.tls_cache_hits - app->loadStartStats.tls_cache_hits),
+                      static_cast<unsigned long>(endStats.tls_cache_misses - app->loadStartStats.tls_cache_misses),
+                      static_cast<unsigned long>((endStats.bytes_received - app->loadStartStats.bytes_received) / 1024u),
+                      static_cast<unsigned long>((endStats.bytes_sent - app->loadStartStats.bytes_sent) / 1024u),
+                      app->currentURL.c_str());
+        logMsg(*app, pbuf);
         char info[320];
         chromilla_engine_get_page_info(app->engine, info, sizeof(info));
         logMsg(*app, std::string("LOAD_DONE: ").append(info).c_str());
+        paintAndBlitIfDirty(*app, true);
         app->pendingSnapshot = true;
         app->pendingSnapTicks = static_cast<unsigned long>(TickCount()) + 20u;
     }
