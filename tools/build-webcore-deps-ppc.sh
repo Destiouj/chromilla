@@ -409,11 +409,12 @@ if [ ! -f "$prefix/lib/libmbedtls.a" ]; then
     python3 "$work/build/mbedtls-3.6.0/scripts/config.py" \
         -f "$work/build/mbedtls-3.6.0/include/mbedtls/mbedtls_config.h" \
         set MBEDTLS_SSL_PROTO_TLS1_3
+    sed -i 's/inet_pton(AF_INET6, src, dst)/0/g' "$work/build/mbedtls-3.6.0/library/x509_crt.c"
     cmake -S "$work/build/mbedtls-3.6.0" -B "$work/build/mbedtls-obj" -G Ninja \
         -DCMAKE_TOOLCHAIN_FILE="$CMAKE_TC" \
         -DCMAKE_INSTALL_PREFIX="$prefix" \
         -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_C_FLAGS="$BASE_CFLAGS -D_POSIX_C_SOURCE=200809L -D_POSIX_VERSION=200809L -Dinet_pton(af,src,dst)=0 -include $OS9_INC/os9_compat.h" \
+        -DCMAKE_C_FLAGS="$BASE_CFLAGS -D_POSIX_C_SOURCE=200809L -D_POSIX_VERSION=200809L -include $OS9_INC/os9_compat.h" \
         -DENABLE_TESTING=OFF \
         -DENABLE_PROGRAMS=OFF \
         -DUSE_STATIC_MBEDTLS_LIBRARY=ON \
