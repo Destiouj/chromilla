@@ -221,8 +221,8 @@ static void runCairoPixmanSelfTest(const ChromillaEngineCallbacks &cb)
     emit(diag);
     std::snprintf(diag, sizeof(diag),
                   "DIAG fontExt: fm.asc=%.2f fm.desc=%.2f",
-                  primaryFont.fontMetrics().ascent(),
-                  primaryFont.fontMetrics().descent());
+                  primaryFont.fontMetrics().floatAscent(),
+                  primaryFont.fontMetrics().floatDescent());
     emit(diag);
     std::snprintf(diag, sizeof(diag),
                   "DIAG fontExt: fe.asc=%.2f fe.desc=%.2f fe.h=%.2f",

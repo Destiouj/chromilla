@@ -11,6 +11,7 @@
 
 #include <mbedtls/error.h>
 #include <mbedtls/ssl.h>
+#include <mbedtls/x509_crt.h>
 #include <psa/crypto.h>
 #include <zlib.h>
 
@@ -265,6 +266,8 @@ typedef struct Os9NetState {
     int idle_next_evict;
     Os9NetStats stats;
     Os9NetLogFn log_fn;
+    mbedtls_x509_crt dummy_ca;
+    int dummy_ca_ok;
     int inited;
     int held;
     int tls13_ok;
@@ -333,6 +336,32 @@ static pascal void ep_notify(void *ctx, Os9OtEvent code, Os9OtResult result, voi
         ot_barrier();
         c->ev_ep_disc = 1;
     }
+}
+
+/* Mbed TLS 3.6.0's ssl_tls13_validate_certificate() ignores VERIFY_NONE on TLS 1.3
+ * clients and fails with -0x7680 (CA_CHAIN_REQUIRED) unless ca_chain != NULL. Provide
+ * a tiny placeholder cert chain paired with an explicit verify callback that clears flags. */
+static const char kDummyCaPem[] =
+    "-----BEGIN CERTIFICATE-----\n"
+    "MIIBijCCAS+gAwIBAgIUNu5Bly1C9qxXvW1oh7ZXVDg69v8wCgYIKoZIzj0EAwIw\n"
+    "GjEYMBYGA1UEAwwPQ2hyb21pbGxhLUR1bW15MB4XDTI2MTIzMTA5NTc0NFoXDTM2\n"
+    "MTIyODA5NTc0NFowGjEYMBYGA1UEAwwPQ2hyb21pbGxhLUR1bW15MFkwEwYHKoZI\n"
+    "zj0CAQYIKoZIzj0DAQcDQgAEDsssL6AaplX2k8TVwj3mEzl7sumCy6mRy9R9lrLz\n"
+    "OToAzj381EPT0RmyJm8gRHsvS4Lt1MeY8WOVLc4SFM3ANqNTMFEwHQYDVR0OBBYE\n"
+    "FEykqX5kAm7xPilLED2Rf9iNCRa6MB8GA1UdIwQYMBaAFEykqX5kAm7xPilLED2R\n"
+    "f9iNCRa6MA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhAI9KzizO\n"
+    "VcJNWTMh8BQNf5o09pxOUhiFBmNQMU4kAQ/yAiEAmL15fWxV4slem8oCf+pTFERx\n"
+    "EmGR87sWBEoGMFbht4Y=\n"
+    "-----END CERTIFICATE-----\n";
+
+static int os9_tls_verify_any(void *ctx, mbedtls_x509_crt *crt, int depth, uint32_t *flags)
+{
+    (void)ctx;
+    (void)crt;
+    (void)depth;
+    if (flags)
+        *flags = 0;
+    return 0;
 }
 
 /* ---- Mbed TLS RNG backed by Mac OS 9 getentropy() ---- */
@@ -1201,6 +1230,9 @@ static int start_tls_handshake(NetConn *c)
     /* On Classic Mac OS 9 (often skewed clock / no system trust store), accept server certs
      * so modern HTTPS sites load reliably while still encrypting traffic via TLS 1.2/1.3. */
     mbedtls_ssl_conf_authmode(&c->tls->conf, MBEDTLS_SSL_VERIFY_NONE);
+    mbedtls_ssl_conf_verify(&c->tls->conf, os9_tls_verify_any, NULL);
+    if (g_net->dummy_ca_ok)
+        mbedtls_ssl_conf_ca_chain(&c->tls->conf, &g_net->dummy_ca, NULL);
     mbedtls_ssl_conf_rng(&c->tls->conf, os9_tls_rng, NULL);
     mbedtls_ssl_conf_min_tls_version(&c->tls->conf, MBEDTLS_SSL_VERSION_TLS1_2);
     if (!g_net->tls13_ok) {
@@ -1577,6 +1609,12 @@ int os9_net_init(void)
     if (HoldMemory(st, sizeof(*st)) == noErr)
         st->held = 1;
 
+    /* Parse placeholder CA chain for Mbed TLS 3.6 TLS 1.3 client cert validation. */
+    mbedtls_x509_crt_init(&st->dummy_ca);
+    st->dummy_ca_ok = (mbedtls_x509_crt_parse(&st->dummy_ca,
+                                              (const unsigned char *)kDummyCaPem,
+                                              sizeof(kDummyCaPem)) == 0) ? 1 : 0;
+
     /* Try PSA crypto init (for TLS 1.3); if entropy source isn't configured for PSA,
      * cleanly cap to TLS 1.2 which uses our direct getentropy() RNG callback. */
     st->psa_rc = (int)psa_crypto_init();
@@ -1619,6 +1657,7 @@ void os9_net_shutdown(void)
     }
     tls_cache_clear();
     idle_pool_clear();
+    mbedtls_x509_crt_free(&g_net->dummy_ca);
     if (g_net->inited) {
         os9_ot_client_release();
         g_net->inited = 0;
@@ -1637,8 +1676,9 @@ void os9_net_set_log_fn(Os9NetLogFn fn)
     if (g_net) {
         g_net->log_fn = fn;
         if (fn)
-            net_log("os9_net: init tls13_ok=%d psa_rc=%d pool=%d conns=%d buf=%d",
-                    g_net->tls13_ok, g_net->psa_rc, kIdlePoolSize, kMaxConns, kIoBufSize);
+            net_log("os9_net: init tls13_ok=%d psa_rc=%d ca=%d pool=%d conns=%d buf=%d",
+                    g_net->tls13_ok, g_net->psa_rc, g_net->dummy_ca_ok,
+                    kIdlePoolSize, kMaxConns, kIoBufSize);
     }
 }
 
