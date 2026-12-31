@@ -469,6 +469,8 @@ static int tls_bio_recv(void *ctx, unsigned char *buf, size_t len)
     return MBEDTLS_ERR_SSL_CONN_EOF;
 }
 
+static void tls_cache_store(const char *host, uint16_t port, const mbedtls_ssl_context *ssl);
+
 /* Unified transport send/recv (plaintext or TLS).
  * Returns >0 bytes, 0 EOF (recv only), -1 would-block, -2 error. */
 static long conn_send(NetConn *c, const uint8_t *buf, size_t len)
@@ -492,18 +494,25 @@ static long conn_recv(NetConn *c, uint8_t *buf, size_t cap)
         return tcp_raw_recv(c, buf, cap);
     if (!c->tls)
         return -2;
-    int r = mbedtls_ssl_read(&c->tls->ssl, buf, cap);
-    if (r > 0)
-        return r;
-    if (r == 0 || r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY)
-        return 0; /* clean EOF */
-    if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE)
-        return -1;
-    /* Many servers drop TCP without close_notify after sending full response */
-    if (r == MBEDTLS_ERR_SSL_CONN_EOF && c->headers_delivered)
-        return 0;
-    if (g_net) g_net->stats.last_tls_error = r;
-    return -2;
+    for (int ticket_loops = 0; ticket_loops < 6; ++ticket_loops) {
+        int r = mbedtls_ssl_read(&c->tls->ssl, buf, cap);
+        if (r > 0)
+            return r;
+        if (r == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) {
+            tls_cache_store(c->host, c->port, &c->tls->ssl);
+            continue;
+        }
+        if (r == 0 || r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY)
+            return 0; /* clean EOF */
+        if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE)
+            return -1;
+        /* Many servers drop TCP without close_notify after sending full response */
+        if (r == MBEDTLS_ERR_SSL_CONN_EOF && c->headers_delivered)
+            return 0;
+        if (g_net) g_net->stats.last_tls_error = r;
+        return -2;
+    }
+    return -1;
 }
 
 /* ---- Helpers ---- */
@@ -1549,7 +1558,10 @@ static void step_conn(NetConn *c, unsigned long now_tick)
             } else {
                 if (retry_stale_reused(c, now_tick))
                     return;
-                conn_fail(c, -8, "Receive failed reading headers");
+                char msg[96];
+                snprintf(msg, sizeof(msg), "Receive failed reading headers (tls=-0x%04x)",
+                         g_net && g_net->stats.last_tls_error < 0 ? (unsigned)(-g_net->stats.last_tls_error) : 0u);
+                conn_fail(c, -8, msg);
                 return;
             }
         }
