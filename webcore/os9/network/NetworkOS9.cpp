@@ -362,7 +362,7 @@ static bool startHop(ActiveJob* job)
     Vector<Os9NetHeader> cHeaders;
     cHeaders.reserveInitialCapacity(hdrStorage.size());
     for (const auto& p : hdrStorage)
-        cHeaders.uncheckedAppend({ p.first.data(), p.second.data() });
+        cHeaders.append({ p.first.data(), p.second.data() });
 
     Vector<uint8_t> bodyBytes = flattenFormData(job->currentRequest.httpBody().get());
 
