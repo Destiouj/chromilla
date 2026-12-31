@@ -20,6 +20,7 @@ typedef struct Os9BlocklistStats {
 
 /* Initialize blocker and attempt to load optional local .aubl files (e.g., "blocklist.aubl"). */
 void os9_blocklist_init(void);
+void os9_blocklist_shutdown(void);
 
 void os9_blocklist_set_enabled(int enabled);
 int os9_blocklist_is_enabled(void);

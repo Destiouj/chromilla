@@ -17,6 +17,8 @@
 #include "FocusController.h"
 #include "Font.h"
 #include "FontCache.h"
+#include "FontCascade.h"
+#include "FontDescription.h"
 #include "FormState.h"
 #include "FrameLoadRequest.h"
 #include "FrameLoader.h"
@@ -56,6 +58,7 @@
 #include "StringWithDirection.h"
 #include "SubstituteData.h"
 #include "TextIndicator.h"
+#include "TextRun.h"
 #include "os9_blocklist.h"
 #include "os9_net.h"
 
@@ -84,6 +87,175 @@ struct pixman_implementation_t;
 extern pixman_implementation_t *global_implementation;
 pixman_implementation_t *_pixman_choose_implementation(void);
 int pixman_fill(uint32_t *bits, int stride, int bpp, int x, int y, int width, int height, uint32_t filler);
+}
+
+static void runCairoPixmanSelfTest(ChromillaEngine *eng)
+{
+    char diag[384];
+    void *beforeImp = global_implementation;
+    if (!global_implementation)
+        global_implementation = _pixman_choose_implementation();
+    void *afterImp = global_implementation;
+
+    constexpr int W = 128;
+    constexpr int H = 40;
+    std::vector<uint32_t> buf(W * H, 0xFFFFFFFFu);
+
+    auto resetBuf = [&]() { std::fill(buf.begin(), buf.end(), 0xFFFFFFFFu); };
+    auto countInk = [&](int x0, int y0, int x1, int y1) {
+        int n = 0;
+        for (int y = y0; y < y1; ++y)
+            for (int x = x0; x < x1; ++x)
+                if (buf[y * W + x] != 0xFFFFFFFFu)
+                    ++n;
+        return n;
+    };
+
+    /* 1. Raw pixman_fill (100x20 opaque red) */
+    resetBuf();
+    int pfOk = pixman_fill(buf.data(), W, 32, 0, 0, 100, 20, 0xFFFF0000u);
+    uint32_t pfCenter = buf[10 * W + 50];
+    int pfInk = countInk(0, 0, 100, 20);
+
+    /* 2. cairo_paint (opaque blue) */
+    resetBuf();
+    cairo_surface_t *ts = cairo_image_surface_create_for_data(
+        reinterpret_cast<unsigned char *>(buf.data()), CAIRO_FORMAT_ARGB32, W, H, W * 4);
+    cairo_t *tcr = cairo_create(ts);
+    cairo_set_source_rgb(tcr, 0.0, 0.5, 1.0);
+    cairo_paint(tcr);
+    cairo_surface_flush(ts);
+    uint32_t cpCenter = buf[10 * W + 50];
+    int cpStatus = static_cast<int>(cairo_status(tcr));
+
+    /* 3. cairo_rectangle(0,0,100,20) + cairo_fill opaque red */
+    resetBuf();
+    cairo_set_source_rgb(tcr, 1.0, 0.0, 0.0);
+    cairo_rectangle(tcr, 0, 0, 100, 20);
+    cairo_fill(tcr);
+    cairo_surface_flush(ts);
+    uint32_t crFillCenter = buf[10 * W + 50];
+    uint32_t crFillEdge = buf[10 * W + 1];
+    int crFillInk = countInk(0, 0, 100, 20);
+
+    /* 4. cairo_rectangle(0,0,100,20) + cairo_fill semi-transparent blue */
+    resetBuf();
+    cairo_set_source_rgba(tcr, 0.0, 0.0, 1.0, 0.5);
+    cairo_rectangle(tcr, 0, 0, 100, 20);
+    cairo_fill(tcr);
+    cairo_surface_flush(ts);
+    uint32_t crAlphaCenter = buf[10 * W + 50];
+    int crAlphaInk = countInk(0, 0, 100, 20);
+
+    /* 5. Horizontal 100px line & Vertical 30px line stroke */
+    resetBuf();
+    cairo_set_source_rgb(tcr, 0.0, 0.0, 0.0);
+    cairo_set_line_width(tcr, 2.0);
+    cairo_move_to(tcr, 4, 10);
+    cairo_line_to(tcr, 104, 10);
+    cairo_stroke(tcr);
+    cairo_surface_flush(ts);
+    int hStrokeInk = countInk(0, 0, W, H);
+    uint32_t hStrokeMid = buf[10 * W + 50];
+
+    resetBuf();
+    cairo_move_to(tcr, 10, 4);
+    cairo_line_to(tcr, 10, 34);
+    cairo_stroke(tcr);
+    cairo_surface_flush(ts);
+    int vStrokeInk = countInk(0, 0, W, H);
+
+    /* 6. Raw cairo_fill_rect of small 20x20 vs wide 100x20 */
+    resetBuf();
+    cairo_set_source_rgb(tcr, 0.0, 0.8, 0.0);
+    cairo_rectangle(tcr, 4, 4, 20, 20);
+    cairo_fill(tcr);
+    cairo_surface_flush(ts);
+    int smallFillInk = countInk(0, 0, W, H);
+
+    /* 7. Cairo toy font vs WebCore FontCache + GraphicsContextCairo */
+    std::snprintf(diag, sizeof(diag),
+                  "DIAG pixman: before=%p after=%p pf=%d pfPx=0x%08lx pfInk=%d/2000 cpPx=0x%08lx st=%d",
+                  beforeImp, afterImp, pfOk,
+                  static_cast<unsigned long>(pfCenter), pfInk,
+                  static_cast<unsigned long>(cpCenter), cpStatus);
+    eng->emitLog(diag);
+
+    std::snprintf(diag, sizeof(diag),
+                  "DIAG cairo_fill: rect100=%d/2000(mid=0x%08lx edge=0x%08lx) alpha=%d/2000(mid=0x%08lx) small20=%d/400",
+                  crFillInk, static_cast<unsigned long>(crFillCenter),
+                  static_cast<unsigned long>(crFillEdge), crAlphaInk,
+                  static_cast<unsigned long>(crAlphaCenter), smallFillInk);
+    eng->emitLog(diag);
+
+    std::snprintf(diag, sizeof(diag),
+                  "DIAG cairo_stroke: hLine100=%d(mid=0x%08lx) vLine30=%d",
+                  hStrokeInk, static_cast<unsigned long>(hStrokeMid), vStrokeInk);
+    eng->emitLog(diag);
+
+    /* 8. WebCore FontCache + GraphicsContextCairo fillRect + drawText */
+    WebCore::FontCascadeDescription fd;
+    fd.setOneFamily("DejaVu Sans"_s);
+    fd.setComputedSize(16.0f);
+    fd.setSpecifiedSize(16.0f);
+    WebCore::FontCascade fc(WTFMove(fd));
+    fc.update();
+    const auto &primaryFont = fc.primaryFont();
+    cairo_scaled_font_t *sf = primaryFont.platformData().scaledFont();
+    int sfStatus = sf ? static_cast<int>(cairo_scaled_font_status(sf)) : -1;
+    std::snprintf(diag, sizeof(diag),
+                  "DIAG font: fam='%s' sz=%.1f sf=%p sfSt=%d spaceW=%.2f asc=%.2f desc=%.2f",
+                  primaryFont.platformData().familyName().utf8().data(),
+                  primaryFont.platformData().size(),
+                  static_cast<void *>(sf), sfStatus,
+                  primaryFont.spaceWidth(),
+                  primaryFont.fontMetrics().ascent(),
+                  primaryFont.fontMetrics().descent());
+    eng->emitLog(diag);
+
+    resetBuf();
+    {
+        WebCore::GraphicsContextCairo gc(tcr);
+        gc.fillRect(WebCore::FloatRect(0, 0, 100, 20), WebCore::Color::fromRGB(0xFF00AA44));
+        cairo_surface_flush(ts);
+    }
+    int wcFillInk = countInk(0, 0, 100, 20);
+    uint32_t wcFillMid = buf[10 * W + 50];
+
+    resetBuf();
+    {
+        WebCore::GraphicsContextCairo gc(tcr);
+        gc.setFillColor(WebCore::Color::black);
+        WebCore::TextRun run("HELLO 123"_s);
+        gc.drawText(fc, run, WebCore::FloatPoint(4, 24));
+        cairo_surface_flush(ts);
+    }
+    int wcTextInk = countInk(0, 0, W, H);
+    int crStAfter = static_cast<int>(cairo_status(tcr));
+
+    /* Also test raw cairo_show_glyphs using primaryFont's scaledFont */
+    int rawGlyphInk = 0;
+    if (sf) {
+        resetBuf();
+        cairo_set_source_rgb(tcr, 0.0, 0.0, 0.0);
+        cairo_set_scaled_font(tcr, sf);
+        cairo_glyph_t glyphs[5];
+        for (int i = 0; i < 5; ++i) {
+            glyphs[i].index = 36 + i; /* 'A'-'E' in typical TrueType? Just check glyph box */
+            glyphs[i].x = 4 + i * 16;
+            glyphs[i].y = 26;
+        }
+        cairo_show_glyphs(tcr, glyphs, 5);
+        cairo_surface_flush(ts);
+        rawGlyphInk = countInk(0, 0, W, H);
+    }
+    std::snprintf(diag, sizeof(diag),
+                  "DIAG webcore_draw: wcFill100=%d/2000(mid=0x%08lx) wcTextInk=%d rawGlyphInk=%d crSt=%d",
+                  wcFillInk, static_cast<unsigned long>(wcFillMid), wcTextInk, rawGlyphInk, crStAfter);
+    eng->emitLog(diag);
+
+    cairo_destroy(tcr);
+    cairo_surface_destroy(ts);
 }
 
 namespace {
@@ -1034,37 +1206,7 @@ ChromillaEngine *chromilla_engine_create(int view_w, int view_h, const Chromilla
     g_log_engine = eng;
     os9_net_set_log_fn(onNetLog);
 
-    /* Ensure Pixman's global_implementation is initialized even if static
-     * __attribute__((constructor)) pixman_constructor() was not invoked by XCOFF crt0. */
-    {
-        char diag[256];
-        void *beforeImp = global_implementation;
-        if (!global_implementation)
-            global_implementation = _pixman_choose_implementation();
-        void *afterImp = global_implementation;
-
-        uint32_t testBuf[64 * 16];
-        std::fill_n(testBuf, 64 * 16, 0xFFFFFFFFu);
-        int pfOk = pixman_fill(testBuf, 64, 32, 0, 0, 64, 16, 0xFFFF0000u);
-        uint32_t pfPx = testBuf[8 * 64 + 32];
-
-        std::fill_n(testBuf, 64 * 16, 0xFFFFFFFFu);
-        cairo_surface_t *ts = cairo_image_surface_create_for_data(
-            reinterpret_cast<unsigned char *>(testBuf), CAIRO_FORMAT_ARGB32, 64, 16, 64 * 4);
-        cairo_t *tcr = cairo_create(ts);
-        cairo_set_source_rgb(tcr, 0.0, 0.5, 1.0);
-        cairo_paint(tcr);
-        uint32_t cpPx = testBuf[8 * 64 + 32];
-        cairo_destroy(tcr);
-        cairo_surface_destroy(ts);
-
-        std::snprintf(diag, sizeof(diag),
-                      "pixman_init: before=%p after=%p pf=%d pfPx=0x%08lx cpPx=0x%08lx",
-                      beforeImp, afterImp, static_cast<int>(pfOk),
-                      static_cast<unsigned long>(pfPx),
-                      static_cast<unsigned long>(cpPx));
-        eng->emitLog(diag);
-    }
+    runCairoPixmanSelfTest(eng);
 
     auto pageConfig = WebCore::pageConfigurationWithEmptyClients(std::nullopt, PAL::SessionID::defaultSessionID());
     pageConfig.chromeClient = makeUniqueRef<ChromillaChromeClient>(eng);
@@ -1108,13 +1250,18 @@ void chromilla_engine_destroy(ChromillaEngine *eng)
 {
     if (!eng)
         return;
+    eng->emitLog("SHUTDOWN: engine_destroy start");
+    if (eng->mainFrame) {
+        eng->mainFrame->loader().stopAllLoaders();
+        eng->mainFrame = nullptr;
+    }
+    eng->page = nullptr;
     if (g_log_engine == eng) {
         os9_net_set_log_fn(nullptr);
         g_log_engine = nullptr;
     }
-    if (eng->mainFrame)
-        eng->mainFrame->loader().stopAllLoaders();
-    eng->page = nullptr;
+    os9_blocklist_shutdown();
+    os9_net_shutdown();
     delete eng;
 }
 
@@ -1517,8 +1664,43 @@ int chromilla_engine_paint(ChromillaEngine *eng, uint8_t *argb_buf, int stride_b
     view->paint(gc, paintRect);
     cairo_surface_flush(surface);
 
+    int surfSt = static_cast<int>(cairo_surface_status(surface));
+    int crSt = static_cast<int>(cairo_status(cr));
     cairo_destroy(cr);
     cairo_surface_destroy(surface);
+
+    /* Sample painted buffer so remote log shows whether fills/text actually drew */
+    static unsigned s_paintCount = 0;
+    s_paintCount++;
+    if (s_paintCount <= 6 || (s_paintCount % 10) == 0) {
+        int px0 = paintRect.x(), py0 = paintRect.y();
+        int pw = paintRect.width(), ph = paintRect.height();
+        int nonWhite = 0, total = 0;
+        for (int y = py0; y < py0 + ph; y += 8) {
+            const uint32_t *row = reinterpret_cast<const uint32_t *>(argb_buf + static_cast<size_t>(y * stride_bytes));
+            for (int x = px0; x < px0 + pw; x += 8) {
+                ++total;
+                if (row[x] != 0xFFFFFFFFu)
+                    ++nonWhite;
+            }
+        }
+        auto pxAt = [&](int x, int y) -> unsigned long {
+            x = std::clamp(x, 0, eng->width - 1);
+            y = std::clamp(y, 0, eng->height - 1);
+            return static_cast<unsigned long>(
+                *reinterpret_cast<const uint32_t *>(argb_buf + static_cast<size_t>(y * stride_bytes) + static_cast<size_t>(x * 4)));
+        };
+        char pbuf[256];
+        std::snprintf(pbuf, sizeof(pbuf),
+                      "PAINT #%u rect=%d,%d %dx%d nonWhite=%d/%d px[tl=%08lx mid=%08lx q=%08lx] st=%d/%d url=%s",
+                      s_paintCount, px0, py0, pw, ph, nonWhite, total,
+                      pxAt(px0 + 4, py0 + 4),
+                      pxAt(px0 + pw / 2, py0 + ph / 2),
+                      pxAt(px0 + pw / 4, py0 + ph / 4),
+                      surfSt, crSt,
+                      eng->currentURL.c_str());
+        eng->emitLog(pbuf);
+    }
 
     eng->dirty = false;
     eng->dirtyRect = WebCore::IntRect();
@@ -1527,6 +1709,28 @@ int chromilla_engine_paint(ChromillaEngine *eng, uint8_t *argb_buf, int stride_b
     if (out_w) *out_w = paintRect.width();
     if (out_h) *out_h = paintRect.height();
     return 1;
+}
+
+void chromilla_engine_get_page_info(ChromillaEngine *eng, char *out, int out_cap)
+{
+    if (!out || out_cap <= 0)
+        return;
+    if (!eng) {
+        out[0] = '\0';
+        return;
+    }
+    int cw = 0, ch = 0;
+    if (eng->mainFrame && eng->mainFrame->view()) {
+        cw = eng->mainFrame->view()->contentsWidth();
+        ch = eng->mainFrame->view()->contentsHeight();
+    }
+    Os9BlocklistStats bs;
+    os9_blocklist_get_stats(&bs);
+    std::snprintf(out, static_cast<size_t>(out_cap),
+                  "url=%s title=%s content=%dx%d blocked=%u/%u",
+                  eng->currentURL.c_str(),
+                  eng->currentTitle.c_str(),
+                  cw, ch, bs.blocked, bs.checked);
 }
 
 } // extern "C"

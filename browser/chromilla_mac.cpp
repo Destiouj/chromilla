@@ -5,6 +5,7 @@
 
 #include <os9_compat.h>
 #include <os9_http_log.h>
+#include <os9_net.h>
 #include <sys/mman.h>
 #include <unicode/udata.h>
 #include <unicode/utypes.h>
@@ -86,6 +87,21 @@ struct BrowserApp {
     unsigned long lastHoverTicks { 0 };
     unsigned long lastScrollSyncTicks { 0 };
     bool chromeDirty { true };
+
+    /* Remote auto-upload logger -> tools/log_server.py (default 10.0.2.2:8088 for QEMU SLIRP) */
+    std::string remoteHost { "10.0.2.2" };
+    uint16_t remotePort { 8088 };
+    bool remoteEnabled { true };
+    bool remoteBackoff { false };
+    unsigned long remoteNextTryTicks { 0 };
+    unsigned long remoteLastFlushTicks { 0 };
+    uint32_t remoteLogHandle { 0 };
+    uint32_t remoteSnapHandle { 0 };
+    std::string remoteQueue;
+    std::string remoteInFlight;
+    std::vector<uint8_t> remoteSnapBuf;
+    bool pendingSnapshot { false };
+    unsigned long pendingSnapTicks { 0 };
 
     MenuHandle mOpts { nullptr };
 };
@@ -172,6 +188,166 @@ static bool loadICUDataIntoTempMem(std::string &msg)
     return U_SUCCESS(err);
 }
 
+static void loadRemoteLogConfig(BrowserApp &app)
+{
+    static const char *const kPaths[] = { "log_host.txt", ":log_host.txt", nullptr };
+    FILE *f = nullptr;
+    for (int i = 0; kPaths[i]; ++i) {
+        f = std::fopen(kPaths[i], "rb");
+        if (f) break;
+    }
+    if (!f)
+        return;
+    char buf[128] = { 0 };
+    size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
+    std::fclose(f);
+    buf[n] = '\0';
+    std::string s(buf);
+    while (!s.empty() && (s.back() == '\r' || s.back() == '\n' || s.back() == ' ' || s.back() == '\t'))
+        s.pop_back();
+    if (s.empty() || s == "off" || s == "none" || s == "0") {
+        app.remoteEnabled = false;
+        return;
+    }
+    auto colon = s.find(':');
+    if (colon != std::string::npos) {
+        app.remoteHost = s.substr(0, colon);
+        int p = std::atoi(s.substr(colon + 1).c_str());
+        if (p > 0 && p < 65536)
+            app.remotePort = static_cast<uint16_t>(p);
+    } else {
+        app.remoteHost = s;
+    }
+}
+
+static void remoteLogDone(void *ctx)
+{
+    auto *app = static_cast<BrowserApp *>(ctx);
+    app->remoteLogHandle = 0;
+    app->remoteInFlight.clear();
+    app->remoteBackoff = false;
+}
+
+static void remoteLogErr(void *ctx, int, const char *)
+{
+    auto *app = static_cast<BrowserApp *>(ctx);
+    app->remoteLogHandle = 0;
+    /* Re-queue unsent lines up to cap so transient failures keep logs */
+    if (!app->remoteInFlight.empty() && app->remoteQueue.size() < 48u * 1024u) {
+        app->remoteQueue.insert(0, app->remoteInFlight);
+    }
+    app->remoteInFlight.clear();
+    app->remoteBackoff = true;
+    app->remoteNextTryTicks = static_cast<unsigned long>(TickCount()) + 60UL * 15UL;
+}
+
+static void remoteSnapDone(void *ctx)
+{
+    auto *app = static_cast<BrowserApp *>(ctx);
+    app->remoteSnapHandle = 0;
+    app->remoteSnapBuf.clear();
+}
+
+static void remoteSnapErr(void *ctx, int, const char *)
+{
+    auto *app = static_cast<BrowserApp *>(ctx);
+    app->remoteSnapHandle = 0;
+    app->remoteSnapBuf.clear();
+    app->remoteBackoff = true;
+    app->remoteNextTryTicks = static_cast<unsigned long>(TickCount()) + 60UL * 15UL;
+}
+
+static void flushRemoteLog(BrowserApp &app, bool force)
+{
+    if (!app.remoteEnabled || !app.engine || app.remoteLogHandle != 0 || app.remoteQueue.empty())
+        return;
+    unsigned long now = static_cast<unsigned long>(TickCount());
+    if (app.remoteBackoff && static_cast<long>(now - app.remoteNextTryTicks) < 0 && !force)
+        return;
+    if (!force && (now - app.remoteLastFlushTicks) < 75u && app.remoteQueue.size() < 2048u)
+        return;
+
+    app.remoteInFlight.swap(app.remoteQueue);
+    app.remoteLastFlushTicks = now;
+
+    static const Os9NetHeader kHdrs[] = {
+        { "Content-Type", "text/plain; charset=utf-8" }
+    };
+    Os9NetRequest req;
+    std::memset(&req, 0, sizeof(req));
+    req.method = "POST";
+    req.scheme = "http";
+    req.host = app.remoteHost.c_str();
+    req.port = app.remotePort;
+    req.path = "/log";
+    req.headers = kHdrs;
+    req.header_count = 1;
+    req.body = reinterpret_cast<const uint8_t *>(app.remoteInFlight.data());
+    req.body_len = app.remoteInFlight.size();
+    req.timeout_ms = 4000;
+
+    Os9NetCallbacks cb = { &app, nullptr, nullptr, remoteLogDone, remoteLogErr };
+    app.remoteLogHandle = os9_net_start(&req, &cb);
+    if (!app.remoteLogHandle) {
+        app.remoteBackoff = true;
+        app.remoteNextTryTicks = now + 60UL * 15UL;
+        app.remoteInFlight.clear();
+    }
+}
+
+static void uploadSnapshotNow(BrowserApp &app)
+{
+    if (!app.remoteEnabled || !app.engine || app.remoteSnapHandle != 0 || app.framebuffer.empty())
+        return;
+    /* Downsample 2x for fast instant upload over QEMU SLIRP (~200-260 KB) */
+    int sw = std::max(1, app.viewW / 2);
+    int sh = std::max(1, app.viewH / 2);
+    int outStride = sw * 4;
+    app.remoteSnapBuf.resize(static_cast<size_t>(outStride * sh));
+    for (int y = 0; y < sh; ++y) {
+        const uint32_t *src = reinterpret_cast<const uint32_t *>(
+            app.framebuffer.data() + static_cast<size_t>((y * 2) * app.fbStride));
+        uint32_t *dst = reinterpret_cast<uint32_t *>(
+            app.remoteSnapBuf.data() + static_cast<size_t>(y * outStride));
+        for (int x = 0; x < sw; ++x)
+            dst[x] = src[x * 2];
+    }
+
+    char wStr[16], hStr[16], sStr[16];
+    std::snprintf(wStr, sizeof(wStr), "%d", sw);
+    std::snprintf(hStr, sizeof(hStr), "%d", sh);
+    std::snprintf(sStr, sizeof(sStr), "%d", outStride);
+    std::string pageHdr = app.currentURL;
+    if (pageHdr.size() > 120)
+        pageHdr.resize(120);
+
+    Os9NetHeader hdrs[4] = {
+        { "Content-Type", "application/octet-stream" },
+        { "X-Width", wStr },
+        { "X-Height", hStr },
+        { "X-Page", pageHdr.c_str() }
+    };
+    (void)sStr;
+
+    Os9NetRequest req;
+    std::memset(&req, 0, sizeof(req));
+    req.method = "POST";
+    req.scheme = "http";
+    req.host = app.remoteHost.c_str();
+    req.port = app.remotePort;
+    req.path = "/snapshot";
+    req.headers = hdrs;
+    req.header_count = 4;
+    req.body = app.remoteSnapBuf.data();
+    req.body_len = app.remoteSnapBuf.size();
+    req.timeout_ms = 6000;
+
+    Os9NetCallbacks cb = { &app, nullptr, nullptr, remoteSnapDone, remoteSnapErr };
+    app.remoteSnapHandle = os9_net_start(&req, &cb);
+    if (!app.remoteSnapHandle)
+        app.remoteSnapBuf.clear();
+}
+
 static void logMsg(BrowserApp &app, const char *line)
 {
     if (!line)
@@ -182,6 +358,15 @@ static void logMsg(BrowserApp &app, const char *line)
     }
     if (app.httpLog) {
         os9_http_log_append(app.httpLog, line);
+    }
+    /* Avoid feedback loop from our own /log and /snapshot upload requests */
+    if (app.remoteEnabled &&
+        std::strstr(line, "/log") == nullptr &&
+        std::strstr(line, "/snapshot") == nullptr) {
+        if (app.remoteQueue.size() < 48u * 1024u) {
+            app.remoteQueue.append(line);
+            app.remoteQueue.push_back('\n');
+        }
     }
 }
 
@@ -555,9 +740,17 @@ static void cbOnStatus(void *ctx, const char *status)
 static void cbOnProgress(void *ctx, double progress, int is_loading)
 {
     auto *app = static_cast<BrowserApp *>(ctx);
+    bool wasLoading = app->isLoading;
     app->progress = progress;
     app->isLoading = (is_loading != 0);
     app->chromeDirty = true;
+    if (wasLoading && !app->isLoading && app->engine) {
+        char info[320];
+        chromilla_engine_get_page_info(app->engine, info, sizeof(info));
+        logMsg(*app, std::string("LOAD_DONE: ").append(info).c_str());
+        app->pendingSnapshot = true;
+        app->pendingSnapTicks = static_cast<unsigned long>(TickCount()) + 20u;
+    }
 }
 
 static void cbOnDirty(void *ctx)
@@ -601,7 +794,7 @@ static void setupMenus(BrowserApp &app)
     InsertMenu(mGo, 0);
 
     MenuHandle mOpts = NewMenu(kMenuOpts, "\pOptions");
-    AppendMenu(mOpts, "\pAd Blocker (AuBL);JavaScript (JSC);(-;Clear Cookies");
+    AppendMenu(mOpts, "\pAd Blocker (AuBL);JavaScript (JSC);(-;Clear Cookies;Upload Log + Snapshot");
     InsertMenu(mOpts, 0);
     app.mOpts = mOpts;
 
@@ -669,6 +862,11 @@ static void handleMenuCommand(BrowserApp &app, long choice)
             chromilla_engine_clear_cookies(app.engine);
             app.statusText = "Cookies cleared";
             app.chromeDirty = true;
+            break;
+        case 5:
+            logMsg(app, "Manual log + snapshot upload requested");
+            flushRemoteLog(app, true);
+            uploadSnapshotNow(app);
             break;
         }
         break;
@@ -862,8 +1060,19 @@ int main()
 
     /* Write Chromilla.log in the application folder + optional HTTP log server on :8080 */
     app.logFile = std::fopen("Chromilla.log", "w");
+    loadRemoteLogConfig(app);
     app.httpLog = os9_http_log_start(kDebugHttpPort);
     logMsg(app, "Chromilla Stage 4 (WebKit 2.44.4) starting...");
+    {
+        char rbuf[160];
+        std::snprintf(rbuf, sizeof(rbuf), "Remote log target: %s:%u (%s) | heap=%ldKB temp=%luKB stack=%ldKB",
+                      app.remoteHost.c_str(), static_cast<unsigned>(app.remotePort),
+                      app.remoteEnabled ? "auto" : "off",
+                      static_cast<long>(FreeMem() / 1024),
+                      static_cast<unsigned long>(os9_free_temp_mem() / 1024),
+                      static_cast<long>(StackSpace() / 1024));
+        logMsg(app, rbuf);
+    }
 
     /* Clamp initial window size to screen bounds (640x460 sweet spot for OS 9 / emulators) */
     Rect scr = qd.screenBits.bounds;
@@ -936,6 +1145,11 @@ int main()
     paintAndBlitIfDirty(app, true);
     drawChrome(app);
 
+    /* Immediately flush startup diagnostics + schedule first snapshot of about:home */
+    app.pendingSnapshot = true;
+    app.pendingSnapTicks = static_cast<unsigned long>(TickCount()) + 20u;
+    flushRemoteLog(app, true);
+
     /* Main cooperative event + WebKit + Open Transport loop */
     Point lastHoverPt = { -1, -1 };
     while (app.running) {
@@ -949,6 +1163,15 @@ int main()
         paintAndBlitIfDirty(app, false);
         if (app.chromeDirty)
             drawChrome(app);
+
+        flushRemoteLog(app, false);
+        if (app.pendingSnapshot && !app.isLoading && app.remoteSnapHandle == 0) {
+            unsigned long nowS = static_cast<unsigned long>(TickCount());
+            if (static_cast<long>(nowS - app.pendingSnapTicks) >= 0) {
+                app.pendingSnapshot = false;
+                uploadSnapshotNow(app);
+            }
+        }
 
         if (app.urlFocused && app.urlTE) {
             SetPort(app.win);
@@ -1061,17 +1284,46 @@ int main()
         }
     }
 
-    if (app.engine)
+    logMsg(app, "SHUTDOWN: user requested quit");
+    if (app.remoteLogHandle) {
+        os9_net_cancel(app.remoteLogHandle);
+        app.remoteLogHandle = 0;
+    }
+    if (app.remoteSnapHandle) {
+        os9_net_cancel(app.remoteSnapHandle);
+        app.remoteSnapHandle = 0;
+    }
+    flushRemoteLog(app, true);
+    if (app.remoteLogHandle) {
+        unsigned long t0 = static_cast<unsigned long>(TickCount());
+        while (app.remoteLogHandle && ((unsigned long)TickCount() - t0) < 35u) {
+            os9_net_poll();
+            SystemTask();
+        }
+    }
+    if (app.engine) {
         chromilla_engine_destroy(app.engine);
-    if (app.urlTE)
+        app.engine = nullptr;
+    }
+    if (app.urlTE) {
         TEDispose(app.urlTE);
-    if (app.gworld)
+        app.urlTE = nullptr;
+    }
+    if (app.gworld) {
         DisposeGWorld(app.gworld);
-    if (app.win)
+        app.gworld = nullptr;
+    }
+    if (app.win) {
         DisposeWindow(app.win);
-    if (app.httpLog)
+        app.win = nullptr;
+    }
+    if (app.httpLog) {
         os9_http_log_stop(app.httpLog);
+        app.httpLog = nullptr;
+    }
     if (app.logFile) {
+        std::fprintf(app.logFile, "SHUTDOWN: clean exit\r");
+        std::fflush(app.logFile);
         std::fclose(app.logFile);
         app.logFile = nullptr;
     }

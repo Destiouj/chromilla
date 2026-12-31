@@ -65,6 +65,7 @@ if(TARGET WebCore AND TARGET JavaScriptCore AND TARGET PAL AND TARGET WTF)
     target_include_directories(Chromilla PRIVATE
         "${ICU_PPC_ROOT}/include"
         "${CMAKE_SOURCE_DIR}/compat/os9/include"
+        "${CMAKE_SOURCE_DIR}/webcore/os9/network"
     )
     target_link_directories(Chromilla PRIVATE "${ICU_PPC_ROOT}/lib")
     target_link_libraries(Chromilla PRIVATE

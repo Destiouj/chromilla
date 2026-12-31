@@ -7,6 +7,7 @@ add_library(os9compat STATIC
     src/os9_pthread.c
     src/os9_time.c
     src/os9_sys.c
+    src/os9_ot_client.c
     src/os9_http_log.c
     $<TARGET_OBJECTS:chromilla_fastmem>
 )

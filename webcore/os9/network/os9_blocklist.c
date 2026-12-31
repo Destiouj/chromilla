@@ -292,6 +292,19 @@ int os9_blocklist_load_aubl_file(const char *path)
     return 0;
 }
 
+void os9_blocklist_shutdown(void)
+{
+    for (uint32_t i = 0; i < g_list_count; ++i) {
+        if (g_lists[i].raw && g_lists[i].raw_len > 0) {
+            munmap(g_lists[i].raw, g_lists[i].raw_len);
+            g_lists[i].raw = NULL;
+            g_lists[i].raw_len = 0;
+        }
+    }
+    g_list_count = 0;
+    g_inited = 0;
+}
+
 void os9_blocklist_set_enabled(int enabled)
 {
     g_enabled = enabled ? 1 : 0;

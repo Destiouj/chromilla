@@ -1,6 +1,7 @@
 /* Minimal non-blocking Open Transport HTTP/1.0 server for Mac OS 9 probes.
  * Uses the same TN1173 Priv client-record pattern proven in Milla's net_ot.c. */
 #include <os9_http_log.h>
+#include <os9_ot_client.h>
 
 #include <Multiverse.h>
 
@@ -15,16 +16,6 @@ typedef struct Os9OtConfig Os9OtConfig;
 typedef UInt32 Os9OtEvent;
 typedef SInt32 Os9OtResult;
 typedef void (*Os9OtNotifyProc)(void *ctx, Os9OtEvent code, Os9OtResult result, void *cookie);
-
-typedef struct Os9OtClient {
-    UInt32 os_a[2];
-    UInt32 *word8;
-    UInt32 *word12;
-    UInt32 *word16;
-    UInt32 os_b[3];
-    UInt8 flag;
-    UInt8 pad[7];
-} Os9OtClient;
 
 typedef struct Os9OtNetbuf {
     UInt32 maxlen;
@@ -80,8 +71,6 @@ enum {
 #define kOtEvAcceptComplete ((Os9OtEvent)0x20000003UL) /* T_ACCEPTCOMPLETE = kCOMPLETEEVENT | 3 */
 #define kOtEvOpenComplete   ((Os9OtEvent)0x20000007UL)
 
-extern pascal OSStatus InitOpenTransportPriv(UInt32 flags, Os9OtClient *client);
-extern pascal void CloseOpenTransportPriv(Os9OtClient *client);
 extern pascal Os9OtConfig *OTCreateConfiguration(const char *path);
 extern pascal OSStatus OTAsyncOpenEndpointPriv(Os9OtConfig *cfg, UInt32 oflag, void *info,
                                                Os9OtNotifyProc proc, void *ctx,
@@ -124,8 +113,7 @@ typedef enum {
 } ConnState;
 
 struct Os9HttpLogServer {
-    Os9OtClient client;
-    UInt32 client_words[3];
+    Os9OtClient *client;
     int ot_inited;
     int held;
 
@@ -218,7 +206,7 @@ static void close_worker(Os9HttpLogServer *s)
         if (s->cstate != C_CLOSING) {
             OTSndOrderlyDisconnect(s->worker);
         }
-        OTCloseProviderPriv(s->worker, &s->client);
+        OTCloseProviderPriv(s->worker, s->client);
         s->worker = NULL;
     }
     s->cstate = C_IDLE;
@@ -347,20 +335,14 @@ Os9HttpLogServer *os9_http_log_start(uint16_t port)
     if (!s) return NULL;
     s->port = port;
 
-    /* Initialize TN1173 Open Transport application client record. */
-    s->client.word8 = &s->client_words[0];
-    s->client.word12 = &s->client_words[1];
-    s->client.word16 = &s->client_words[2];
-    s->client.flag = 1;
-
-    if (HoldMemory(s, sizeof(*s)) == noErr) {
-        s->held = 1;
-    }
-
-    if (InitOpenTransportPriv(kOtInitApplication, &s->client) != noErr) {
-        if (s->held) UnholdMemory(s, sizeof(*s));
+    /* Acquire shared process-wide TN1173 Open Transport client record. */
+    s->client = os9_ot_client_acquire();
+    if (!s->client) {
         free(s);
         return NULL;
+    }
+    if (HoldMemory(s, sizeof(*s)) == noErr) {
+        s->held = 1;
     }
     s->ot_inited = 1;
 
@@ -376,7 +358,7 @@ Os9HttpLogServer *os9_http_log_start(uint16_t port)
         return s;
     }
     s->lstate = L_OPENING;
-    OSStatus err = OTAsyncOpenEndpointPriv(cfg, 0, NULL, listener_notify, s, &s->client);
+    OSStatus err = OTAsyncOpenEndpointPriv(cfg, 0, NULL, listener_notify, s, s->client);
     if (err != noErr) {
         s->lstate = L_FAILED;
     }
@@ -460,7 +442,7 @@ void os9_http_log_poll(Os9HttpLogServer *s)
             s->l_ev_listen = 0;
             Os9OtConfig *wcfg = OTCreateConfiguration("tcp");
             if (wcfg &&
-                OTAsyncOpenEndpointPriv(wcfg, 0, NULL, worker_notify, s, &s->client) == noErr) {
+                OTAsyncOpenEndpointPriv(wcfg, 0, NULL, worker_notify, s, s->client) == noErr) {
                 s->cstate = C_OPENING_WORKER;
                 s->conn_start_ticks = (unsigned long)TickCount();
             }
@@ -599,14 +581,37 @@ int os9_http_log_ready(const Os9HttpLogServer *s)
 void os9_http_log_stop(Os9HttpLogServer *s)
 {
     if (!s) return;
+    /* Drain any in-flight async endpoint opens before closing OT client. */
+    if (s->lstate == L_OPENING || s->cstate == C_OPENING_WORKER) {
+        unsigned long t0 = (unsigned long)TickCount();
+        while ((s->lstate == L_OPENING || s->cstate == C_OPENING_WORKER) &&
+               ((unsigned long)TickCount() - t0) < 30u) {
+            if (s->lstate == L_OPENING && s->l_ev_open) {
+                s->l_ev_open = 0;
+                ot_barrier();
+                if (s->l_open_res == noErr && s->l_open_ref)
+                    s->listener = s->l_open_ref;
+                s->lstate = L_FAILED;
+            }
+            if (s->cstate == C_OPENING_WORKER && s->w_ev_open) {
+                s->w_ev_open = 0;
+                ot_barrier();
+                if (s->w_open_res == noErr && s->w_open_ref)
+                    s->worker = s->w_open_ref;
+                s->cstate = C_IDLE;
+            }
+            SystemTask();
+        }
+    }
     close_worker(s);
     if (s->listener) {
-        OTCloseProviderPriv(s->listener, &s->client);
+        OTCloseProviderPriv(s->listener, s->client);
         s->listener = NULL;
     }
     if (s->ot_inited) {
-        CloseOpenTransportPriv(&s->client);
+        os9_ot_client_release();
         s->ot_inited = 0;
+        s->client = NULL;
     }
     if (s->held) {
         UnholdMemory(s, sizeof(*s));

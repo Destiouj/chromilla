@@ -7,6 +7,7 @@
 
 #include <Multiverse.h>
 #include <os9_compat.h>
+#include <os9_ot_client.h>
 
 #include <mbedtls/error.h>
 #include <mbedtls/ssl.h>
@@ -27,16 +28,6 @@ typedef struct Os9OtConfig Os9OtConfig;
 typedef UInt32 Os9OtEvent;
 typedef SInt32 Os9OtResult;
 typedef void (*Os9OtNotifyProc)(void *ctx, Os9OtEvent code, Os9OtResult result, void *cookie);
-
-typedef struct Os9OtClient {
-    UInt32 os_a[2];
-    UInt32 *word8;
-    UInt32 *word12;
-    UInt32 *word16;
-    UInt32 os_b[3];
-    UInt8 flag;
-    UInt8 pad[7];
-} Os9OtClient;
 
 typedef struct Os9OtNetbuf {
     UInt32 maxlen;
@@ -86,8 +77,6 @@ enum {
 #define kOtEvDnrStringToAddrComplete ((Os9OtEvent)0x10000001UL)
 #define kOtDefaultInternetServices   ((Os9OtConfig *)-3L)
 
-extern pascal OSStatus InitOpenTransportPriv(UInt32 flags, Os9OtClient *client);
-extern pascal void CloseOpenTransportPriv(Os9OtClient *client);
 extern pascal Os9OtConfig *OTCreateConfiguration(const char *path);
 extern pascal OSStatus OTAsyncOpenEndpointPriv(Os9OtConfig *cfg, UInt32 oflag, void *info,
                                                Os9OtNotifyProc proc, void *ctx,
@@ -223,8 +212,7 @@ typedef struct NetConn {
 } NetConn;
 
 typedef struct Os9NetState {
-    Os9OtClient client;
-    UInt32 client_words[3];
+    Os9OtClient *client;
     NetConn conns[kMaxConns];
     DnsCacheEntry dns_cache[kDnsCacheSize];
     int dns_next_evict;
@@ -573,11 +561,11 @@ static void conn_cleanup_resources(NetConn *c, int allow_zombie)
     }
 
     if (c->dns_svc) {
-        OTCloseProviderPriv(c->dns_svc, &g_net->client);
+        OTCloseProviderPriv(c->dns_svc, g_net->client);
         c->dns_svc = NULL;
     }
     if (c->ep) {
-        OTCloseProviderPriv(c->ep, &g_net->client);
+        OTCloseProviderPriv(c->ep, g_net->client);
         c->ep = NULL;
     }
     c->state = ST_FREE;
@@ -904,7 +892,7 @@ static int start_tcp_open(NetConn *c, UInt32 ip_be)
     c->ev_ep_connect = 0;
     c->ev_ep_disc = 0;
     c->state = ST_TCP_OPEN;
-    OSStatus err = OTAsyncOpenEndpointPriv(cfg, 0, NULL, ep_notify, c, &g_net->client);
+    OSStatus err = OTAsyncOpenEndpointPriv(cfg, 0, NULL, ep_notify, c, g_net->client);
     if (err != noErr) {
         g_net->stats.last_ot_error = err;
         c->state = ST_FREE;
@@ -962,7 +950,7 @@ static void step_conn(NetConn *c, unsigned long now_tick)
             c->ev_dns_open = 0;
             ot_barrier();
             if (c->dns_open_res == noErr && c->dns_open_ref)
-                OTCloseProviderPriv(c->dns_open_ref, &g_net->client);
+                OTCloseProviderPriv(c->dns_open_ref, g_net->client);
             c->state = ST_FREE;
         }
         return;
@@ -972,7 +960,7 @@ static void step_conn(NetConn *c, unsigned long now_tick)
             c->ev_ep_open = 0;
             ot_barrier();
             if (c->ep_open_res == noErr && c->ep_open_ref)
-                OTCloseProviderPriv(c->ep_open_ref, &g_net->client);
+                OTCloseProviderPriv(c->ep_open_ref, g_net->client);
             c->state = ST_FREE;
         }
         return;
@@ -1014,7 +1002,7 @@ static void step_conn(NetConn *c, unsigned long now_tick)
             ot_barrier();
             UInt32 ip = c->host_info.addrs[0];
             if (c->dns_svc) {
-                OTCloseProviderPriv(c->dns_svc, &g_net->client);
+                OTCloseProviderPriv(c->dns_svc, g_net->client);
                 c->dns_svc = NULL;
             }
             if (c->dns_done_res != noErr || ip == 0) {
@@ -1226,28 +1214,19 @@ int os9_net_init(void)
     if (g_net && g_net->inited)
         return 0;
 
-    long ot_resp = 0;
-    if (Gestalt('otan', &ot_resp) != noErr || !(ot_resp & kOtPresent) || !(ot_resp & kOtTcpPresent)) {
+    Os9OtClient *client = os9_ot_client_acquire();
+    if (!client)
         return -1;
-    }
 
     Os9NetState *st = (Os9NetState *)calloc(1, sizeof(*st));
-    if (!st) return -2;
+    if (!st) {
+        os9_ot_client_release();
+        return -2;
+    }
 
+    st->client = client;
     if (HoldMemory(st, sizeof(*st)) == noErr)
         st->held = 1;
-
-    st->client.word8 = &st->client_words[0];
-    st->client.word12 = &st->client_words[1];
-    st->client.word16 = &st->client_words[2];
-    st->client.flag = 1;
-
-    OSStatus err = InitOpenTransportPriv(kOtInitApplication, &st->client);
-    if (err != noErr) {
-        if (st->held) UnholdMemory(st, sizeof(*st));
-        free(st);
-        return (int)err;
-    }
 
     /* Try PSA crypto init (for TLS 1.3); if entropy source isn't configured for PSA,
      * cleanly cap to TLS 1.2 which uses our direct getentropy() RNG callback. */
@@ -1260,13 +1239,38 @@ int os9_net_init(void)
 void os9_net_shutdown(void)
 {
     if (!g_net) return;
+    /* Move any active connections into cleanup / zombie states first. */
+    for (int i = 0; i < kMaxConns; ++i) {
+        if (g_net->conns[i].state != ST_FREE &&
+            g_net->conns[i].state != ST_ZOMBIE_DNS &&
+            g_net->conns[i].state != ST_ZOMBIE_TCP) {
+            conn_cleanup_resources(&g_net->conns[i], 1);
+        }
+    }
+    /* Briefly drain zombie async OT opens so OT does not notify freed memory. */
+    unsigned long t0 = (unsigned long)TickCount();
+    while (((unsigned long)TickCount() - t0) < 45u) {
+        int pending = 0;
+        for (int i = 0; i < kMaxConns; ++i) {
+            NetConn *c = &g_net->conns[i];
+            if (c->state == ST_ZOMBIE_DNS || c->state == ST_ZOMBIE_TCP) {
+                step_conn(c, (unsigned long)TickCount());
+                if (c->state == ST_ZOMBIE_DNS || c->state == ST_ZOMBIE_TCP)
+                    pending++;
+            }
+        }
+        if (!pending)
+            break;
+        SystemTask();
+    }
     for (int i = 0; i < kMaxConns; ++i) {
         if (g_net->conns[i].state != ST_FREE)
             conn_cleanup_resources(&g_net->conns[i], 0);
     }
     if (g_net->inited) {
-        CloseOpenTransportPriv(&g_net->client);
+        os9_ot_client_release();
         g_net->inited = 0;
+        g_net->client = NULL;
     }
     if (g_net->held) {
         UnholdMemory(g_net, sizeof(*g_net));
@@ -1397,7 +1401,7 @@ uint32_t os9_net_start(const Os9NetRequest *req, const Os9NetCallbacks *cb)
     c->ev_dns_done = 0;
     c->state = ST_DNS_OPEN;
     OSStatus err = OTAsyncOpenInternetServicesPriv(kOtDefaultInternetServices, 0,
-                                                   dns_notify, c, &g_net->client);
+                                                   dns_notify, c, g_net->client);
     if (err != noErr) {
         g_net->stats.last_ot_error = err;
         free(c->req_buf);

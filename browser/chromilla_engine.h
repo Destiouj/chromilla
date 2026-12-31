@@ -73,6 +73,9 @@ int chromilla_engine_is_dirty(ChromillaEngine *eng);
 int chromilla_engine_paint(ChromillaEngine *eng, uint8_t *argb_buf, int stride_bytes,
                            int *out_x, int *out_y, int *out_w, int *out_h);
 
+/* Upload-friendly diagnostic snapshot string (current URL, title, scroll, blocked count). */
+void chromilla_engine_get_page_info(ChromillaEngine *eng, char *out, int out_cap);
+
 #ifdef __cplusplus
 }
 #endif
