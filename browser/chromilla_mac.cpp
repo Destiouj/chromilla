@@ -56,10 +56,11 @@ struct BrowserApp {
     ControlHandle vscroll { nullptr };
     TEHandle urlTE { nullptr };
     Os9HttpLogServer *httpLog { nullptr };
+    FILE *logFile { nullptr };
     ChromillaEngine *engine { nullptr };
 
-    int winW { 740 };
-    int winH { 520 };
+    int winW { 640 };
+    int winH { 460 };
     int viewW { 0 };
     int viewH { 0 };
 
@@ -82,6 +83,7 @@ struct BrowserApp {
     Point lastClickPt { 0, 0 };
     int clickCount { 1 };
     unsigned long lastPaintTicks { 0 };
+    unsigned long lastHoverTicks { 0 };
     unsigned long lastScrollSyncTicks { 0 };
     bool chromeDirty { true };
 
@@ -152,7 +154,13 @@ static bool loadICUDataIntoTempMem(std::string &msg)
 
 static void logMsg(BrowserApp &app, const char *line)
 {
-    if (app.httpLog && line) {
+    if (!line)
+        return;
+    if (app.logFile) {
+        std::fprintf(app.logFile, "%s\r", line);
+        std::fflush(app.logFile);
+    }
+    if (app.httpLog) {
         os9_http_log_append(app.httpLog, line);
     }
 }
@@ -441,9 +449,9 @@ static void drawChrome(BrowserApp &app)
     app.chromeDirty = false;
 }
 
-static void blitViewport(BrowserApp &app)
+static void blitViewportRect(BrowserApp &app, int rx, int ry, int rw, int rh)
 {
-    if (!app.win || !app.gworld)
+    if (!app.win || !app.gworld || rw <= 0 || rh <= 0)
         return;
     PixMapHandle pm = GetGWorldPixMap(app.gworld);
     if (!LockPixels(pm))
@@ -451,11 +459,17 @@ static void blitViewport(BrowserApp &app)
     SetPort(app.win);
     ForeColor(blackColor);
     BackColor(whiteColor);
-    Rect src = { 0, 0, static_cast<short>(app.viewH), static_cast<short>(app.viewW) };
-    Rect dst = { static_cast<short>(kToolbarH), 0,
-                 static_cast<short>(kToolbarH + app.viewH), static_cast<short>(app.viewW) };
+    Rect src = { static_cast<short>(ry), static_cast<short>(rx),
+                 static_cast<short>(ry + rh), static_cast<short>(rx + rw) };
+    Rect dst = { static_cast<short>(kToolbarH + ry), static_cast<short>(rx),
+                 static_cast<short>(kToolbarH + ry + rh), static_cast<short>(rx + rw) };
     CopyBits(reinterpret_cast<BitMap *>(*pm), &app.win->portBits, &src, &dst, srcCopy, nullptr);
     UnlockPixels(pm);
+}
+
+static void blitViewport(BrowserApp &app)
+{
+    blitViewportRect(app, 0, 0, app.viewW, app.viewH);
 }
 
 static void paintAndBlitIfDirty(BrowserApp &app, bool force)
@@ -465,25 +479,30 @@ static void paintAndBlitIfDirty(BrowserApp &app, bool force)
     unsigned long now = static_cast<unsigned long>(TickCount());
     if (!force && !chromilla_engine_is_dirty(app.engine))
         return;
-    /* Cap repaints to ~15 FPS during heavy streaming loads so networking stays snappy */
-    if (!force && (now - app.lastPaintTicks) < 4u)
+    /* Pace repaints so software Cairo doesn't starve the emulator CPU or networking */
+    unsigned long minInterval = app.isLoading ? 18u : 6u;
+    if (!force && (now - app.lastPaintTicks) < minInterval)
         return;
     app.lastPaintTicks = now;
 
-    if (chromilla_engine_paint(app.engine, app.framebuffer.data(), app.fbStride)) {
+    int px = 0, py = 0, pw = 0, ph = 0;
+    if (chromilla_engine_paint(app.engine, app.framebuffer.data(), app.fbStride, &px, &py, &pw, &ph)) {
         PixMapHandle pm = GetGWorldPixMap(app.gworld);
         if (LockPixels(pm)) {
             uint8_t *dstBase = reinterpret_cast<uint8_t *>(GetPixBaseAddr(pm));
             int dstStride = ((*pm)->rowBytes) & 0x3FFF;
-            int copyBytes = std::min(dstStride, app.fbStride);
-            for (int y = 0; y < app.viewH; ++y) {
-                std::memcpy(dstBase + y * dstStride,
-                            app.framebuffer.data() + static_cast<size_t>(y * app.fbStride),
-                            static_cast<size_t>(copyBytes));
+            int xOff = px * 4;
+            int rowBytes = std::min(pw * 4, dstStride - xOff);
+            if (rowBytes > 0) {
+                for (int y = py; y < py + ph; ++y) {
+                    std::memcpy(dstBase + y * dstStride + xOff,
+                                app.framebuffer.data() + static_cast<size_t>(y * app.fbStride + xOff),
+                                static_cast<size_t>(rowBytes));
+                }
             }
             UnlockPixels(pm);
         }
-        blitViewport(app);
+        blitViewportRect(app, px, py, pw, ph);
         syncScrollbar(app);
     }
 }
@@ -821,16 +840,17 @@ int main()
     g_app = &app;
     setupMenus(app);
 
-    /* Optional background HTTP debug log server on :8080 */
+    /* Write Chromilla.log in the application folder + optional HTTP log server on :8080 */
+    app.logFile = std::fopen("Chromilla.log", "w");
     app.httpLog = os9_http_log_start(kDebugHttpPort);
     logMsg(app, "Chromilla Stage 4 (WebKit 2.44.4) starting...");
 
-    /* Clamp initial window size to screen bounds */
+    /* Clamp initial window size to screen bounds (640x460 sweet spot for OS 9 / emulators) */
     Rect scr = qd.screenBits.bounds;
     int maxW = (scr.right - scr.left) - 24;
     int maxH = (scr.bottom - scr.top) - 64;
-    app.winW = std::clamp(740, kMinWinW, std::max(kMinWinW, maxW));
-    app.winH = std::clamp(520, kMinWinH, std::max(kMinWinH, maxH));
+    app.winW = std::clamp(640, kMinWinW, std::max(kMinWinW, maxW));
+    app.winH = std::clamp(460, kMinWinH, std::max(kMinWinH, maxH));
 
     Rect wrect = { 44, 12, static_cast<short>(44 + app.winH), static_cast<short>(12 + app.winW) };
     static unsigned char kInitTitle[] = "\pChromilla — Classic Mac OS 9";
@@ -855,6 +875,8 @@ int main()
     drawChrome(app);
 
     /* Load ICU data into TempMem */
+    app.statusText = "Loading icudt74b.dat (29 MB)...";
+    drawChrome(app);
     std::string icuErr;
     if (!loadICUDataIntoTempMem(icuErr)) {
         app.statusText = icuErr;
@@ -875,6 +897,8 @@ int main()
         return 1;
     }
 
+    app.statusText = "Initializing WebKit 2.44.4 + JSC...";
+    drawChrome(app);
     logMsg(app, "ICU loaded -> initializing WebKit 2.44.4 engine...");
     ChromillaEngineCallbacks cbs = { &app, cbOnTitle, cbOnURL, cbOnStatus, cbOnProgress, cbOnDirty, cbOnLog };
     app.engine = chromilla_engine_create(app.viewW, app.viewH, &cbs);
@@ -911,21 +935,25 @@ int main()
             TEIdle(app.urlTE);
         }
 
-        /* Forward passive hover moves so link URLs show in status bar */
-        if (FrontWindow() == app.win) {
-            SetPort(app.win);
-            Point mp;
-            GetMouse(&mp);
-            if (mp.h != lastHoverPt.h || mp.v != lastHoverPt.v) {
-                lastHoverPt = mp;
-                if (mp.v >= kToolbarH && mp.v < kToolbarH + app.viewH && mp.h >= 0 && mp.h < app.viewW) {
-                    chromilla_engine_mouse_move(app.engine, mp.h, mp.v - kToolbarH, 0, 0);
+        /* Throttle passive hover moves (max ~5 Hz & >= 4px delta) so cursor movement never stalls emu */
+        if (FrontWindow() == app.win && !app.isLoading) {
+            unsigned long nowT = static_cast<unsigned long>(TickCount());
+            if ((nowT - app.lastHoverTicks) >= 12u) {
+                SetPort(app.win);
+                Point mp;
+                GetMouse(&mp);
+                if (std::abs(mp.h - lastHoverPt.h) >= 4 || std::abs(mp.v - lastHoverPt.v) >= 4) {
+                    lastHoverPt = mp;
+                    app.lastHoverTicks = nowT;
+                    if (mp.v >= kToolbarH && mp.v < kToolbarH + app.viewH && mp.h >= 0 && mp.h < app.viewW) {
+                        chromilla_engine_mouse_move(app.engine, mp.h, mp.v - kToolbarH, 0, 0);
+                    }
                 }
             }
         }
 
-        /* Short sleep when networking/loading is active, slightly longer when idle */
-        UInt32 sleepTicks = (activeNet > 0 || app.isLoading) ? 0u : 2u;
+        /* Always yield cooperatively so Classic Mac OS 9 & emulators stay responsive */
+        UInt32 sleepTicks = (activeNet > 0 || app.isLoading) ? 1u : 4u;
         EventRecord ev;
         if (!WaitNextEvent(everyEvent, &ev, sleepTicks, nullptr))
             continue;
@@ -1023,5 +1051,9 @@ int main()
         DisposeWindow(app.win);
     if (app.httpLog)
         os9_http_log_stop(app.httpLog);
+    if (app.logFile) {
+        std::fclose(app.logFile);
+        app.logFile = nullptr;
+    }
     return 0;
 }

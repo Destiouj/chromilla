@@ -68,8 +68,10 @@ int chromilla_engine_pump(ChromillaEngine *eng);
 
 int chromilla_engine_is_dirty(ChromillaEngine *eng);
 
-/* Paint current WebKit viewport into caller's ARGB32 buffer (0xAARRGGBB on PPC32 BE). */
-int chromilla_engine_paint(ChromillaEngine *eng, uint8_t *argb_buf, int stride_bytes);
+/* Paint dirty WebKit viewport region into caller's ARGB32 buffer (0xAARRGGBB on PPC32 BE).
+ * Writes painted rect into out_x/y/w/h (if non-NULL). Returns 1 if painted, 0 if clean. */
+int chromilla_engine_paint(ChromillaEngine *eng, uint8_t *argb_buf, int stride_bytes,
+                           int *out_x, int *out_y, int *out_w, int *out_h);
 
 #ifdef __cplusplus
 }

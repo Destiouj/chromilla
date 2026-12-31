@@ -88,47 +88,46 @@ static const char kHomeHTML[] = R"HTML(<!DOCTYPE html>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
     font-family: "DejaVu Sans", sans-serif;
-    background: linear-gradient(160deg, #0f172a 0%, #1e3a5f 55%, #164e63 100%);
+    background: #16243b;
     color: #f1f5f9;
-    min-height: 100vh;
-    padding: 24px 20px;
+    padding: 18px 16px;
   }
-  .wrap { max-width: 680px; margin: 0 auto; }
+  .wrap { max-width: 600px; margin: 0 auto; }
   .hero {
-    background: rgba(255, 255, 255, 0.10);
-    border: 1px solid rgba(255, 255, 255, 0.22);
-    border-radius: 14px;
-    padding: 18px 20px;
-    margin-bottom: 16px;
+    background: #1f3354;
+    border: 1px solid #3b5984;
+    border-radius: 6px;
+    padding: 14px 16px;
+    margin-bottom: 14px;
   }
-  .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
-  h1 { font-size: 22px; font-weight: bold; }
+  .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+  h1 { font-size: 20px; font-weight: bold; }
   .badge {
     background: #22c55e;
     color: #052e16;
     font-size: 11px;
     font-weight: bold;
-    padding: 4px 10px;
-    border-radius: 999px;
+    padding: 3px 9px;
+    border-radius: 4px;
   }
-  .sub { font-size: 12px; color: #cbd5e1; line-height: 1.5; }
+  .sub { font-size: 12px; color: #cbd5e1; line-height: 1.45; }
   .search-box {
     display: flex;
     gap: 8px;
-    margin-top: 14px;
+    margin-top: 12px;
   }
   .search-box input[type="text"] {
     flex: 1;
-    padding: 8px 10px;
-    border-radius: 8px;
+    padding: 6px 9px;
+    border-radius: 4px;
     border: 1px solid #94a3b8;
     font-size: 13px;
     background: #ffffff;
     color: #0f172a;
   }
   .search-box button {
-    padding: 8px 14px;
-    border-radius: 8px;
+    padding: 6px 13px;
+    border-radius: 4px;
     border: none;
     background: #38bdf8;
     color: #0c4a6e;
@@ -141,33 +140,34 @@ static const char kHomeHTML[] = R"HTML(<!DOCTYPE html>
     text-transform: uppercase;
     letter-spacing: 0.8px;
     color: #93c5fd;
-    margin: 14px 0 8px 2px;
+    margin: 12px 0 8px 2px;
   }
   .grid {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    gap: 10px;
+    gap: 8px;
   }
   a.tile {
     display: block;
     text-decoration: none;
-    background: rgba(15, 23, 42, 0.55);
-    border: 1px solid rgba(148, 163, 184, 0.30);
-    border-radius: 10px;
-    padding: 11px 12px;
+    background: #101b2e;
+    border: 1px solid #334e75;
+    border-radius: 6px;
+    padding: 10px 11px;
     color: #f8fafc;
   }
   a.tile:hover {
-    background: rgba(56, 189, 248, 0.22);
+    background: #1c3d5e;
     border-color: #38bdf8;
   }
   .tile-name { font-size: 13px; font-weight: bold; margin-bottom: 3px; color: #e0f2fe; }
   .tile-desc { font-size: 11px; color: #94a3b8; }
   .status-bar {
-    margin-top: 16px;
-    background: rgba(0, 0, 0, 0.28);
-    border-radius: 8px;
-    padding: 8px 12px;
+    margin-top: 14px;
+    background: #0d1524;
+    border: 1px solid #263854;
+    border-radius: 4px;
+    padding: 7px 10px;
     font-size: 11px;
     color: #fde68a;
   }
@@ -381,6 +381,7 @@ struct ChromillaEngine {
     WTF::RefPtr<WebCore::Page> page;
     WebCore::LocalFrame *mainFrame { nullptr };
     bool dirty { true };
+    WebCore::IntRect dirtyRect;
     bool isLoading { false };
     double progress { 0.0 };
     std::string currentURL;
@@ -389,6 +390,22 @@ struct ChromillaEngine {
     void markDirty()
     {
         dirty = true;
+        dirtyRect = WebCore::IntRect(0, 0, width, height);
+        if (cb.on_dirty)
+            cb.on_dirty(cb.ctx);
+    }
+
+    void markDirtyRect(const WebCore::IntRect &r)
+    {
+        WebCore::IntRect clipped = WebCore::intersection(r, WebCore::IntRect(0, 0, width, height));
+        if (clipped.isEmpty())
+            return;
+        if (!dirty) {
+            dirty = true;
+            dirtyRect = clipped;
+        } else {
+            dirtyRect.unite(clipped);
+        }
         if (cb.on_dirty)
             cb.on_dirty(cb.ctx);
     }
@@ -594,9 +611,9 @@ public:
         return WebCore::PointerCharacteristics::Fine;
     }
 
-    void invalidateRootView(const WebCore::IntRect &) final { m_eng->markDirty(); }
-    void invalidateContentsAndRootView(const WebCore::IntRect &) final { m_eng->markDirty(); }
-    void invalidateContentsForSlowScroll(const WebCore::IntRect &) final { m_eng->markDirty(); }
+    void invalidateRootView(const WebCore::IntRect &r) final { m_eng->markDirtyRect(r); }
+    void invalidateContentsAndRootView(const WebCore::IntRect &r) final { m_eng->markDirtyRect(r); }
+    void invalidateContentsForSlowScroll(const WebCore::IntRect &r) final { m_eng->markDirtyRect(r); }
     void scroll(const WebCore::IntSize &, const WebCore::IntRect &, const WebCore::IntRect &) final { m_eng->markDirty(); }
 
     WebCore::IntPoint screenToRootView(const WebCore::IntPoint &p) const final { return p; }
@@ -1400,12 +1417,9 @@ void chromilla_engine_clear_cookies(ChromillaEngine *eng)
 
 int chromilla_engine_pump(ChromillaEngine *eng)
 {
+    (void)eng;
     int activeNet = os9_webcore_network_poll();
     WTF::RunLoop::cycle();
-    if (eng && eng->mainFrame && eng->mainFrame->view()) {
-        if (eng->mainFrame->view()->needsLayout())
-            eng->dirty = true;
-    }
     return activeNet;
 }
 
@@ -1414,9 +1428,10 @@ int chromilla_engine_is_dirty(ChromillaEngine *eng)
     return (eng && eng->dirty) ? 1 : 0;
 }
 
-int chromilla_engine_paint(ChromillaEngine *eng, uint8_t *argb_buf, int stride_bytes)
+int chromilla_engine_paint(ChromillaEngine *eng, uint8_t *argb_buf, int stride_bytes,
+                           int *out_x, int *out_y, int *out_w, int *out_h)
 {
-    if (!eng || !eng->mainFrame || !eng->mainFrame->view() || !argb_buf)
+    if (!eng || !eng->mainFrame || !eng->mainFrame->view() || !argb_buf || !eng->dirty)
         return 0;
 
     auto *view = eng->mainFrame->view();
@@ -1424,22 +1439,42 @@ int chromilla_engine_paint(ChromillaEngine *eng, uint8_t *argb_buf, int stride_b
         doc->updateLayoutIgnorePendingStylesheets();
     view->updateLayoutAndStyleIfNeededRecursive();
 
+    WebCore::IntRect paintRect = eng->dirtyRect;
+    WebCore::IntRect fullRect(0, 0, eng->width, eng->height);
+    if (paintRect.isEmpty())
+        paintRect = fullRect;
+    else
+        paintRect.intersect(fullRect);
+    if (paintRect.isEmpty()) {
+        eng->dirty = false;
+        return 0;
+    }
+
     cairo_surface_t *surface = cairo_image_surface_create_for_data(
         argb_buf, CAIRO_FORMAT_ARGB32, eng->width, eng->height, stride_bytes);
     if (!surface)
         return 0;
     cairo_t *cr = cairo_create(surface);
-    /* Clear background to white before painting */
+
+    /* Clip Cairo to dirty rectangle so partial updates skip untouched pixels */
+    cairo_rectangle(cr, paintRect.x(), paintRect.y(), paintRect.width(), paintRect.height());
+    cairo_clip(cr);
     cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
     cairo_paint(cr);
 
     WebCore::GraphicsContextCairo gc(cr);
-    view->paint(gc, WebCore::IntRect(0, 0, eng->width, eng->height));
+    view->paint(gc, paintRect);
     cairo_surface_flush(surface);
 
     cairo_destroy(cr);
     cairo_surface_destroy(surface);
+
     eng->dirty = false;
+    eng->dirtyRect = WebCore::IntRect();
+    if (out_x) *out_x = paintRect.x();
+    if (out_y) *out_y = paintRect.y();
+    if (out_w) *out_w = paintRect.width();
+    if (out_h) *out_h = paintRect.height();
     return 1;
 }
 
