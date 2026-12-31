@@ -403,6 +403,12 @@ if [ ! -f "$prefix/lib/libmbedtls.a" ]; then
     python3 "$work/build/mbedtls-3.6.0/scripts/config.py" \
         -f "$work/build/mbedtls-3.6.0/include/mbedtls/mbedtls_config.h" \
         set MBEDTLS_NO_PLATFORM_ENTROPY
+    python3 "$work/build/mbedtls-3.6.0/scripts/config.py" \
+        -f "$work/build/mbedtls-3.6.0/include/mbedtls/mbedtls_config.h" \
+        set MBEDTLS_PSA_CRYPTO_EXTERNAL_RNG
+    python3 "$work/build/mbedtls-3.6.0/scripts/config.py" \
+        -f "$work/build/mbedtls-3.6.0/include/mbedtls/mbedtls_config.h" \
+        set MBEDTLS_SSL_PROTO_TLS1_3
     cmake -S "$work/build/mbedtls-3.6.0" -B "$work/build/mbedtls-obj" -G Ninja \
         -DCMAKE_TOOLCHAIN_FILE="$CMAKE_TC" \
         -DCMAKE_INSTALL_PREFIX="$prefix" \

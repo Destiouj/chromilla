@@ -23,6 +23,7 @@
 #include "os9_net.h"
 
 #include <wtf/HashMap.h>
+#include <wtf/MonotonicTime.h>
 #include <wtf/NeverDestroyed.h>
 #include <wtf/Vector.h>
 #include <wtf/text/CString.h>
@@ -235,7 +236,15 @@ static void onNetResponse(void* ctx, int statusCode, const char* statusText, con
                     return;
                 }
                 int len = static_cast<int>(chunk.size());
+                auto tb0 = WTF::MonotonicTime::now();
                 c->didReceiveBuffer(protectedHandle.ptr(), SharedBuffer::create(WTFMove(chunk)), len);
+                int cbMs = static_cast<int>((WTF::MonotonicTime::now() - tb0).milliseconds());
+                if (cbMs >= 80) {
+                    char lbuf[220];
+                    CString p = job->currentRequest.url().path().toString().utf8();
+                    std::snprintf(lbuf, sizeof(lbuf), "PERF cb: data=%dms bytes=%d %.80s", cbMs, len, p.data() ? p.data() : "");
+                    os9_net_log_msg(lbuf);
+                }
             }
             if (activeJobs().get(protectedHandle.ptr()) != job || job->cancelled)
                 return;
@@ -246,9 +255,18 @@ static void onNetResponse(void* ctx, int statusCode, const char* statusText, con
                 if (c)
                     c->didFail(protectedHandle.ptr(), err);
             } else if (job->deferredFinish) {
+                CString p = job->currentRequest.url().path().toString().utf8();
                 destroyJob(job);
-                if (c)
+                if (c) {
+                    auto tf0 = WTF::MonotonicTime::now();
                     c->didFinishLoading(protectedHandle.ptr(), { });
+                    int cbMs = static_cast<int>((WTF::MonotonicTime::now() - tf0).milliseconds());
+                    if (cbMs >= 80) {
+                        char lbuf[220];
+                        std::snprintf(lbuf, sizeof(lbuf), "PERF cb: fin_def=%dms %.80s", cbMs, p.data() ? p.data() : "");
+                        os9_net_log_msg(lbuf);
+                    }
+                }
             }
         });
 }
@@ -266,7 +284,15 @@ static void onNetData(void* ctx, const uint8_t* data, size_t len)
     }
     if (auto* c = job->handle->client()) {
         Ref<ResourceHandle> protectedHandle = job->handle;
+        auto tb0 = WTF::MonotonicTime::now();
         c->didReceiveBuffer(protectedHandle.ptr(), SharedBuffer::create(data, len), static_cast<int>(len));
+        int cbMs = static_cast<int>((WTF::MonotonicTime::now() - tb0).milliseconds());
+        if (cbMs >= 80) {
+            char lbuf[220];
+            CString p = job->currentRequest.url().path().toString().utf8();
+            std::snprintf(lbuf, sizeof(lbuf), "PERF cb: data=%dms bytes=%lu %.80s", cbMs, (unsigned long)len, p.data() ? p.data() : "");
+            os9_net_log_msg(lbuf);
+        }
     }
 }
 
@@ -285,10 +311,19 @@ static void onNetFinish(void* ctx)
         return;
     }
     Ref<ResourceHandle> protectedHandle = job->handle;
+    CString p = job->currentRequest.url().path().toString().utf8();
     auto* c = protectedHandle->client();
     destroyJob(job);
-    if (c)
+    if (c) {
+        auto tf0 = WTF::MonotonicTime::now();
         c->didFinishLoading(protectedHandle.ptr(), { });
+        int cbMs = static_cast<int>((WTF::MonotonicTime::now() - tf0).milliseconds());
+        if (cbMs >= 80) {
+            char lbuf[220];
+            std::snprintf(lbuf, sizeof(lbuf), "PERF cb: fin=%dms %.80s", cbMs, p.data() ? p.data() : "");
+            os9_net_log_msg(lbuf);
+        }
+    }
 }
 
 static void onNetError(void* ctx, int errCode, const char* msg)

@@ -49,10 +49,25 @@ if(TARGET WebCore AND TARGET JavaScriptCore AND TARGET PAL AND TARGET WTF)
     target_link_libraries(chromilla_engine PRIVATE WebCore os9net)
     add_dependencies(chromilla_engine WebCore)
 
+    execute_process(
+        COMMAND git rev-parse --short=7 HEAD
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        OUTPUT_VARIABLE CHROMILLA_GIT_SHA
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+    )
+    if(NOT CHROMILLA_GIT_SHA)
+        set(CHROMILLA_GIT_SHA "unknown")
+    endif()
+
     add_application(Chromilla
         chromilla_mac.cpp
+        chromilla_updater.cpp
         chromilla.r
         CREATOR CHRM
+    )
+    target_compile_definitions(Chromilla PRIVATE
+        CHROMILLA_GIT_SHA="${CHROMILLA_GIT_SHA}"
     )
     target_compile_features(Chromilla PRIVATE cxx_std_20)
     target_compile_options(Chromilla PRIVATE

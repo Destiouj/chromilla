@@ -2,6 +2,7 @@
  * Pure Classic Mac OS 9 Toolbox UI (QuickDraw, TextEdit, Control Manager, Menus)
  * talking to WebKit 2.44.4 via chromilla_engine.h — zero WebKit headers here. */
 #include "chromilla_engine.h"
+#include "chromilla_updater.h"
 
 #include <os9_compat.h>
 #include <os9_http_log.h>
@@ -59,6 +60,7 @@ struct BrowserApp {
     Os9HttpLogServer *httpLog { nullptr };
     FILE *logFile { nullptr };
     ChromillaEngine *engine { nullptr };
+    ChromillaUpdater *updater { nullptr };
 
     int winW { 640 };
     int winH { 460 };
@@ -798,6 +800,26 @@ static void cbOnLog(void *ctx, const char *line)
     logMsg(*app, line);
 }
 
+static void cbUpdaterStatus(void *ctx, const char *status, double progress, int active)
+{
+    auto *app = static_cast<BrowserApp *>(ctx);
+    if (status)
+        app->statusText = status;
+    if (active) {
+        app->progress = progress;
+        app->isLoading = true;
+    } else if (!app->engine || !chromilla_engine_is_loading(app->engine)) {
+        app->isLoading = false;
+    }
+    app->chromeDirty = true;
+}
+
+static void cbUpdaterLog(void *ctx, const char *line)
+{
+    auto *app = static_cast<BrowserApp *>(ctx);
+    logMsg(*app, line);
+}
+
 /* ---- Menus ---- */
 
 static void updateOptionsMenuChecks(BrowserApp &app)
@@ -828,7 +850,7 @@ static void setupMenus(BrowserApp &app)
     InsertMenu(mGo, 0);
 
     MenuHandle mOpts = NewMenu(kMenuOpts, "\pOptions");
-    AppendMenu(mOpts, "\pAd Blocker (AuBL);JavaScript (JSC);(-;Clear Cookies;Upload Log + Snapshot");
+    AppendMenu(mOpts, "\pAd Blocker (AuBL);JavaScript (JSC);(-;Clear Cookies;Upload Log + Snapshot;Check for Updates...");
     InsertMenu(mOpts, 0);
     app.mOpts = mOpts;
 
@@ -901,6 +923,10 @@ static void handleMenuCommand(BrowserApp &app, long choice)
             logMsg(app, "Manual log + snapshot upload requested");
             flushRemoteLog(app, true);
             uploadSnapshotNow(app);
+            break;
+        case 6:
+            if (app.updater)
+                chromilla_updater_check(app.updater);
             break;
         }
         break;
@@ -1165,6 +1191,10 @@ int main()
     logMsg(app, "ICU loaded -> initializing WebKit 2.44.4 engine...");
     ChromillaEngineCallbacks cbs = { &app, cbOnTitle, cbOnURL, cbOnStatus, cbOnProgress, cbOnDirty, cbOnLog };
     app.engine = chromilla_engine_create(app.viewW, app.viewH, &cbs);
+#ifndef CHROMILLA_GIT_SHA
+#define CHROMILLA_GIT_SHA "unknown"
+#endif
+    app.updater = chromilla_updater_create(CHROMILLA_GIT_SHA, &app, cbUpdaterStatus, cbUpdaterLog);
     updateOptionsMenuChecks(app);
 
     if (app.httpLog) {
@@ -1334,6 +1364,10 @@ int main()
             os9_net_poll();
             SystemTask();
         }
+    }
+    if (app.updater) {
+        chromilla_updater_destroy(app.updater);
+        app.updater = nullptr;
     }
     if (app.engine) {
         chromilla_engine_destroy(app.engine);

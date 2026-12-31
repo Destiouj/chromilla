@@ -48,6 +48,29 @@ int getentropy(void *buf, size_t buflen)
     return 0;
 }
 
+/* Mbed TLS 3.6 PSA external RNG hook (MBEDTLS_PSA_CRYPTO_EXTERNAL_RNG) so
+ * psa_crypto_init() succeeds and enables TLS 1.3 on Classic Mac OS 9. */
+int32_t mbedtls_psa_external_get_random(void *context, uint8_t *output,
+                                        size_t output_size, size_t *output_length)
+{
+    (void)context;
+    if (!output || !output_length)
+        return -135; /* PSA_ERROR_INVALID_ARGUMENT */
+    size_t done = 0;
+    while (done < output_size) {
+        size_t chunk = output_size - done;
+        if (chunk > 256)
+            chunk = 256;
+        if (getentropy(output + done, chunk) != 0) {
+            *output_length = done;
+            return -148; /* PSA_ERROR_INSUFFICIENT_ENTROPY */
+        }
+        done += chunk;
+    }
+    *output_length = done;
+    return 0; /* PSA_SUCCESS */
+}
+
 long sysconf(int name)
 {
     switch (name) {

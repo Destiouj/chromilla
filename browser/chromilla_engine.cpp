@@ -211,14 +211,21 @@ static void runCairoPixmanSelfTest(const ChromillaEngineCallbacks &cb)
     cairo_font_extents_t fe { };
     if (sf)
         cairo_scaled_font_extents(sf, &fe);
+    /* Split into separate snprintf calls (newlib PPC32 varargs shifts >2 mixed float/int args) */
     std::snprintf(diag, sizeof(diag),
-                  "DIAG font: fam='%s' sz=%.1f sf=%p sfSt=%d spaceW=%.2f asc=%.2f desc=%.2f fe=%.2f/%.2f/%.2f",
+                  "DIAG font: fam='%s' sz=%.1f sf=%p sfSt=%d spaceW=%.2f",
                   primaryFont.platformData().familyName().utf8().data(),
                   primaryFont.platformData().size(),
                   static_cast<void *>(sf), sfStatus,
-                  primaryFont.spaceWidth(),
+                  primaryFont.spaceWidth());
+    emit(diag);
+    std::snprintf(diag, sizeof(diag),
+                  "DIAG fontExt: fm.asc=%.2f fm.desc=%.2f",
                   primaryFont.fontMetrics().ascent(),
-                  primaryFont.fontMetrics().descent(),
+                  primaryFont.fontMetrics().descent());
+    emit(diag);
+    std::snprintf(diag, sizeof(diag),
+                  "DIAG fontExt: fe.asc=%.2f fe.desc=%.2f fe.h=%.2f",
                   fe.ascent, fe.descent, fe.height);
     emit(diag);
 

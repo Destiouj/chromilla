@@ -74,6 +74,7 @@ void os9_net_shutdown(void);
 
 /* Optional diagnostic logger callback. */
 void os9_net_set_log_fn(Os9NetLogFn fn);
+void os9_net_log_msg(const char *msg);
 
 /* Start a non-blocking HTTP/1.1 or HTTPS request.
  * Returns a non-zero request handle, or 0 on immediate failure. */

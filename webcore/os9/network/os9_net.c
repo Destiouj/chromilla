@@ -1642,6 +1642,12 @@ void os9_net_set_log_fn(Os9NetLogFn fn)
     }
 }
 
+void os9_net_log_msg(const char *msg)
+{
+    if (g_net && g_net->log_fn && msg)
+        g_net->log_fn(msg);
+}
+
 uint32_t os9_net_start(const Os9NetRequest *req, const Os9NetCallbacks *cb)
 {
     if (!req || !req->host || !req->host[0] || !cb)

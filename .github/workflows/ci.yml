@@ -405,6 +405,7 @@ jobs:
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" $ASSETS --clobber
+            gh release edit "$TAG" --notes "$NOTES"
           else
             gh release create "$TAG" $ASSETS \
               --prerelease \
@@ -586,6 +587,7 @@ jobs:
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" $ASSETS --clobber
+            gh release edit "$TAG" --notes "$NOTES"
           else
             gh release create "$TAG" $ASSETS \
               --prerelease \
@@ -608,6 +610,7 @@ jobs:
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" $ASSETS --clobber
+            gh release edit "$TAG" --notes "$NOTES"
           else
             gh release create "$TAG" $ASSETS \
               --prerelease \
