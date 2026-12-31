@@ -106,6 +106,8 @@ enum {
     kDnsTtlTicks = 60 * 300,      /* 5 minutes at 60 ticks/sec */
     kTlsCacheSize = 8,
     kTlsTtlTicks = 60 * 600,      /* 10 minutes at 60 ticks/sec */
+    kIdlePoolSize = 8,
+    kIdleTtlTicks = 60 * 15,      /* 15 seconds keep-alive TTL */
     kDefaultTimeoutMs = 30000,
     kMaxRespHdrBytes = 32768,
     kMaxRespHeaders = 96,
@@ -116,6 +118,7 @@ typedef enum {
     ST_FREE = 0,
     ST_DNS_OPEN,
     ST_DNS_QUERY,
+    ST_DNS_WAIT,
     ST_TCP_OPEN,
     ST_TCP_BIND,
     ST_TCP_CONNECT,
@@ -150,6 +153,21 @@ typedef struct TlsSessionEntry {
     mbedtls_ssl_session sess;
 } TlsSessionEntry;
 
+typedef struct TlsCtx {
+    mbedtls_ssl_context ssl;
+    mbedtls_ssl_config conf;
+} TlsCtx;
+
+typedef struct IdleConn {
+    char host[256];
+    uint16_t port;
+    uint8_t use_tls;
+    uint8_t valid;
+    unsigned long expires_tick;
+    Os9OtRef ep;
+    TlsCtx *tls;
+} IdleConn;
+
 typedef struct NetConn {
     /* Written by Open Transport deferred-task notifiers (held in memory!) */
     volatile uint8_t ev_dns_open;
@@ -179,6 +197,9 @@ typedef struct NetConn {
     uint8_t has_gzip;
     uint8_t headers_delivered;
     uint8_t in_callback;
+    uint8_t server_close;
+    uint8_t reused_conn;
+    uint8_t retried_reused;
 
     Os9OtRef dns_svc;
     Os9OtRef ep;
@@ -202,14 +223,15 @@ typedef struct NetConn {
     uint8_t tls_cache_hit;
     uint8_t is_internal_log;
 
-    /* Request buffer */
+    /* Request buffer (+ retry copy only if reused from keep-alive pool) */
     uint8_t *req_buf;
     size_t req_len;
     size_t req_sent;
+    uint8_t *req_retry;
+    size_t req_retry_len;
 
-    /* TLS state */
-    mbedtls_ssl_context ssl;
-    mbedtls_ssl_config ssl_conf;
+    /* Heap-allocated TLS state so live sockets can move safely into idle_pool */
+    TlsCtx *tls;
 
     /* HTTP response header accumulation */
     uint8_t *hdr_buf;
@@ -239,11 +261,14 @@ typedef struct Os9NetState {
     int dns_next_evict;
     TlsSessionEntry tls_cache[kTlsCacheSize];
     int tls_next_evict;
+    IdleConn idle_pool[kIdlePoolSize];
+    int idle_next_evict;
     Os9NetStats stats;
     Os9NetLogFn log_fn;
     int inited;
     int held;
     int tls13_ok;
+    int psa_rc;
 } Os9NetState;
 
 static Os9NetState *g_net = NULL;
@@ -421,7 +446,9 @@ static long conn_send(NetConn *c, const uint8_t *buf, size_t len)
 {
     if (!c->use_tls)
         return tcp_raw_send(c, buf, len);
-    int r = mbedtls_ssl_write(&c->ssl, buf, len);
+    if (!c->tls)
+        return -2;
+    int r = mbedtls_ssl_write(&c->tls->ssl, buf, len);
     if (r > 0)
         return r;
     if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE)
@@ -434,7 +461,9 @@ static long conn_recv(NetConn *c, uint8_t *buf, size_t cap)
 {
     if (!c->use_tls)
         return tcp_raw_recv(c, buf, cap);
-    int r = mbedtls_ssl_read(&c->ssl, buf, cap);
+    if (!c->tls)
+        return -2;
+    int r = mbedtls_ssl_read(&c->tls->ssl, buf, cap);
     if (r > 0)
         return r;
     if (r == 0 || r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY)
@@ -592,6 +621,121 @@ static void tls_cache_clear(void)
     }
 }
 
+static void tls_ctx_destroy(TlsCtx *t)
+{
+    if (!t) return;
+    mbedtls_ssl_free(&t->ssl);
+    mbedtls_ssl_config_free(&t->conf);
+    free(t);
+}
+
+static void idle_slot_close(IdleConn *slot)
+{
+    if (!slot || !slot->valid) return;
+    if (slot->tls) {
+        tls_ctx_destroy(slot->tls);
+        slot->tls = NULL;
+    }
+    if (slot->ep && g_net && g_net->client) {
+        OTCloseProviderPriv(slot->ep, g_net->client);
+        slot->ep = NULL;
+    }
+    slot->valid = 0;
+}
+
+static void idle_pool_clear(void)
+{
+    if (!g_net) return;
+    for (int i = 0; i < kIdlePoolSize; ++i)
+        idle_slot_close(&g_net->idle_pool[i]);
+}
+
+static void idle_pool_prune(unsigned long now_tick)
+{
+    if (!g_net) return;
+    for (int i = 0; i < kIdlePoolSize; ++i) {
+        IdleConn *s = &g_net->idle_pool[i];
+        if (!s->valid) continue;
+        if ((long)(s->expires_tick - now_tick) <= 0 || !s->ep) {
+            idle_slot_close(s);
+            continue;
+        }
+        Os9OtResult ev = OTLook(s->ep);
+        if (ev == kOtEvDisconnect || ev == kOtEvOrdRel || ev < 0)
+            idle_slot_close(s);
+    }
+}
+
+static int idle_pool_take(const char *host, uint16_t port, uint8_t use_tls, NetConn *c)
+{
+    if (!g_net || !host || !host[0]) return 0;
+    unsigned long now = (unsigned long)TickCount();
+    for (int i = 0; i < kIdlePoolSize; ++i) {
+        IdleConn *s = &g_net->idle_pool[i];
+        if (!s->valid || s->port != port || s->use_tls != use_tls)
+            continue;
+        if ((long)(s->expires_tick - now) <= 0 || ascii_casecmp(s->host, host) != 0)
+            continue;
+        Os9OtResult ev = OTLook(s->ep);
+        if (ev == kOtEvDisconnect || ev == kOtEvOrdRel || ev < 0) {
+            idle_slot_close(s);
+            continue;
+        }
+        c->ep = s->ep;
+        c->tls = s->tls;
+        c->tls_inited = (s->tls != NULL) ? 1 : 0;
+        s->ep = NULL;
+        s->tls = NULL;
+        s->valid = 0;
+        if (c->tls)
+            mbedtls_ssl_set_bio(&c->tls->ssl, c, tls_bio_send, tls_bio_recv, NULL);
+        return 1;
+    }
+    return 0;
+}
+
+static void idle_pool_put(NetConn *c)
+{
+    if (!g_net || !c->ep) return;
+    int slot = -1;
+    for (int i = 0; i < kIdlePoolSize; ++i) {
+        if (!g_net->idle_pool[i].valid) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        slot = g_net->idle_next_evict;
+        g_net->idle_next_evict = (g_net->idle_next_evict + 1) % kIdlePoolSize;
+        idle_slot_close(&g_net->idle_pool[slot]);
+    }
+    IdleConn *s = &g_net->idle_pool[slot];
+    snprintf(s->host, sizeof(s->host), "%s", c->host);
+    s->port = c->port;
+    s->use_tls = c->use_tls;
+    s->expires_tick = (unsigned long)TickCount() + (unsigned long)kIdleTtlTicks;
+    s->ep = c->ep;
+    s->tls = c->tls;
+    s->valid = 1;
+    c->ep = NULL;
+    c->tls = NULL;
+    c->tls_inited = 0;
+}
+
+static int dns_inflight_exists(const NetConn *self)
+{
+    if (!g_net) return 0;
+    for (int i = 0; i < kMaxConns; ++i) {
+        const NetConn *other = &g_net->conns[i];
+        if (other == self) continue;
+        if ((other->state == ST_DNS_OPEN || other->state == ST_DNS_QUERY) &&
+            ascii_casecmp(other->host, self->host) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static unsigned long ticks_to_ms(unsigned long dt)
 {
     return (dt * 1000UL + 30UL) / 60UL;
@@ -609,16 +753,15 @@ static void log_conn_perf(const NetConn *c, int failed, int err_code)
         ? ticks_to_ms(c->t_tls_done - c->t_tcp_done) : 0;
     unsigned long ttfb_ms = c->t_hdrs_done ? ticks_to_ms(c->t_hdrs_done - c->t_start) : 0;
     unsigned long tot_ms = ticks_to_ms(now - c->t_start);
+    char tflag = c->reused_conn ? 'K' : (c->use_tls ? (c->tls_cache_hit ? 'R' : 'N') : '-');
     if (failed) {
         net_log("PERF net: FAIL %s %s err=%d dns=%lu tcp=%lu tls=%lu%c tot=%lu raw=%lu",
                 c->host, c->path_short, err_code, dns_ms, tcp_ms, tls_ms,
-                c->use_tls ? (c->tls_cache_hit ? 'R' : 'N') : '-',
-                tot_ms, (unsigned long)c->raw_bytes_rx);
+                tflag, tot_ms, (unsigned long)c->raw_bytes_rx);
     } else {
-        net_log("PERF net: %s %s st=%d dns=%lu tcp=%lu tls=%lu%c ttfb=%lu tot=%lu rx=%lld raw=%lu",
+        net_log("PERF net: %s %s st=%d dns=%lu tcp=%lu tls=%lu%c ttfb=%lu tot=%lu rx=%lu raw=%lu",
                 c->host, c->path_short, c->status_code, dns_ms, tcp_ms, tls_ms,
-                c->use_tls ? (c->tls_cache_hit ? 'R' : 'N') : '-',
-                ttfb_ms, tot_ms, (long long)c->body_received, (unsigned long)c->raw_bytes_rx);
+                tflag, ttfb_ms, tot_ms, (unsigned long)c->body_received, (unsigned long)c->raw_bytes_rx);
     }
 }
 
@@ -651,15 +794,18 @@ static void conn_cleanup_resources(NetConn *c, int allow_zombie)
         inflateEnd(&c->zs);
         c->z_inited = 0;
     }
-    if (c->tls_inited) {
-        mbedtls_ssl_free(&c->ssl);
-        mbedtls_ssl_config_free(&c->ssl_conf);
-        c->tls_inited = 0;
+    if (c->tls) {
+        tls_ctx_destroy(c->tls);
+        c->tls = NULL;
     }
+    c->tls_inited = 0;
     free(c->req_buf);
     c->req_buf = NULL;
     c->req_len = 0;
     c->req_sent = 0;
+    free(c->req_retry);
+    c->req_retry = NULL;
+    c->req_retry_len = 0;
 
     free(c->hdr_buf);
     c->hdr_buf = NULL;
@@ -706,6 +852,14 @@ static void conn_finish(NetConn *c)
     void *ctx = c->cb.ctx;
     if (g_net) g_net->stats.requests_completed++;
     log_conn_perf(c, 0, 0);
+    /* Return clean, framed keep-alive sockets to pool for instant reuse. */
+    int can_pool = (!c->is_internal_log && !c->server_close && !c->tcp_eof && c->ep &&
+                    (!c->use_tls || c->tls != NULL) &&
+                    (c->is_head || c->status_code == 204 || c->status_code == 304 ||
+                     (c->has_content_length && c->body_received == c->content_length) ||
+                     (c->chunked && c->chunk_state == CHUNK_DONE)));
+    if (can_pool)
+        idle_pool_put(c);
     conn_cleanup_resources(c, 0);
     if (on_fin)
         on_fin(ctx);
@@ -919,6 +1073,9 @@ static int parse_and_deliver_headers(NetConn *c, size_t header_end_pos)
                 } else if (ascii_casecmp(line, "Content-Encoding") == 0 &&
                            (ascii_casestr_contains(val, "gzip") || ascii_casestr_contains(val, "deflate"))) {
                     c->has_gzip = 1;
+                } else if (ascii_casecmp(line, "Connection") == 0 &&
+                           ascii_casestr_contains(val, "close")) {
+                    c->server_close = 1;
                 }
             }
             if (!next) break;
@@ -1023,11 +1180,16 @@ static int start_tcp_open(NetConn *c, UInt32 ip_be)
 
 static int start_tls_handshake(NetConn *c)
 {
-    mbedtls_ssl_init(&c->ssl);
-    mbedtls_ssl_config_init(&c->ssl_conf);
+    c->tls = (TlsCtx *)calloc(1, sizeof(TlsCtx));
+    if (!c->tls) {
+        conn_fail(c, -10, "Out of memory allocating TLS context");
+        return -1;
+    }
+    mbedtls_ssl_init(&c->tls->ssl);
+    mbedtls_ssl_config_init(&c->tls->conf);
     c->tls_inited = 1;
 
-    int rc = mbedtls_ssl_config_defaults(&c->ssl_conf,
+    int rc = mbedtls_ssl_config_defaults(&c->tls->conf,
                                          MBEDTLS_SSL_IS_CLIENT,
                                          MBEDTLS_SSL_TRANSPORT_STREAM,
                                          MBEDTLS_SSL_PRESET_DEFAULT);
@@ -1038,14 +1200,14 @@ static int start_tls_handshake(NetConn *c)
     }
     /* On Classic Mac OS 9 (often skewed clock / no system trust store), accept server certs
      * so modern HTTPS sites load reliably while still encrypting traffic via TLS 1.2/1.3. */
-    mbedtls_ssl_conf_authmode(&c->ssl_conf, MBEDTLS_SSL_VERIFY_NONE);
-    mbedtls_ssl_conf_rng(&c->ssl_conf, os9_tls_rng, NULL);
-    mbedtls_ssl_conf_min_tls_version(&c->ssl_conf, MBEDTLS_SSL_VERSION_TLS1_2);
+    mbedtls_ssl_conf_authmode(&c->tls->conf, MBEDTLS_SSL_VERIFY_NONE);
+    mbedtls_ssl_conf_rng(&c->tls->conf, os9_tls_rng, NULL);
+    mbedtls_ssl_conf_min_tls_version(&c->tls->conf, MBEDTLS_SSL_VERSION_TLS1_2);
     if (!g_net->tls13_ok) {
-        mbedtls_ssl_conf_max_tls_version(&c->ssl_conf, MBEDTLS_SSL_VERSION_TLS1_2);
+        mbedtls_ssl_conf_max_tls_version(&c->tls->conf, MBEDTLS_SSL_VERSION_TLS1_2);
     }
 
-    rc = mbedtls_ssl_setup(&c->ssl, &c->ssl_conf);
+    rc = mbedtls_ssl_setup(&c->tls->ssl, &c->tls->conf);
     if (rc != 0) {
         g_net->stats.last_tls_error = rc;
         conn_fail(c, rc, "mbedtls_ssl_setup failed");
@@ -1054,13 +1216,49 @@ static int start_tls_handshake(NetConn *c)
     /* Set SNI hostname (skip if IP literal) */
     UInt32 dummy = 0;
     if (!parse_ipv4(c->host, &dummy)) {
-        mbedtls_ssl_set_hostname(&c->ssl, c->host);
+        mbedtls_ssl_set_hostname(&c->tls->ssl, c->host);
     }
     /* Reuse cached TLS session for this host:port when available (avoids repeated ECDHE/RSA). */
-    c->tls_cache_hit = tls_cache_lookup(c->host, c->port, &c->ssl) ? 1 : 0;
-    mbedtls_ssl_set_bio(&c->ssl, c, tls_bio_send, tls_bio_recv, NULL);
+    c->tls_cache_hit = tls_cache_lookup(c->host, c->port, &c->tls->ssl) ? 1 : 0;
+    mbedtls_ssl_set_bio(&c->tls->ssl, c, tls_bio_send, tls_bio_recv, NULL);
     c->state = ST_TLS_HANDSHAKE;
     return 0;
+}
+
+static int retry_stale_reused(NetConn *c, unsigned long now_tick)
+{
+    if (!c->reused_conn || c->retried_reused || !c->req_retry || c->req_retry_len == 0)
+        return 0;
+    if (c->tls) {
+        tls_ctx_destroy(c->tls);
+        c->tls = NULL;
+    }
+    c->tls_inited = 0;
+    if (c->ep) {
+        OTCloseProviderPriv(c->ep, g_net->client);
+        c->ep = NULL;
+    }
+    c->reused_conn = 0;
+    c->retried_reused = 1;
+    c->tcp_eof = 0;
+    c->raw_bytes_rx = 0;
+    c->hdr_len = 0;
+    free(c->req_buf);
+    c->req_buf = c->req_retry;
+    c->req_len = c->req_retry_len;
+    c->req_sent = 0;
+    c->req_retry = NULL;
+    c->req_retry_len = 0;
+    c->t_tcp_done = 0;
+    c->t_tls_done = 0;
+    c->last_activity_tick = now_tick;
+    UInt32 ip = 0;
+    if (parse_ipv4(c->host, &ip) || dns_cache_lookup(c->host, &ip)) {
+        c->t_dns_done = now_tick;
+        return (start_tcp_open(c, ip) == 0) ? 1 : 0;
+    }
+    c->state = ST_DNS_WAIT;
+    return 1;
 }
 
 static void step_conn(NetConn *c, unsigned long now_tick)
@@ -1138,6 +1336,28 @@ static void step_conn(NetConn *c, unsigned long now_tick)
         }
         break;
 
+    case ST_DNS_WAIT: {
+        UInt32 ip = 0;
+        if (dns_cache_lookup(c->host, &ip)) {
+            c->t_dns_done = now_tick;
+            c->last_activity_tick = now_tick;
+            start_tcp_open(c, ip);
+        } else if (!dns_inflight_exists(c)) {
+            /* Leader failed without populating cache — start our own DNS lookup. */
+            g_net->stats.dns_lookups++;
+            c->ev_dns_open = 0;
+            c->ev_dns_done = 0;
+            c->state = ST_DNS_OPEN;
+            OSStatus err = OTAsyncOpenInternetServicesPriv(kOtDefaultInternetServices, 0,
+                                                           dns_notify, c, g_net->client);
+            if (err != noErr) {
+                g_net->stats.last_ot_error = err;
+                conn_fail(c, (int)err, "OTAsyncOpenInternetServicesPriv failed");
+            }
+        }
+        break;
+    }
+
     case ST_TCP_OPEN:
         if (c->ev_ep_open) {
             c->ev_ep_open = 0;
@@ -1211,11 +1431,11 @@ static void step_conn(NetConn *c, unsigned long now_tick)
         break;
 
     case ST_TLS_HANDSHAKE: {
-        int rc = mbedtls_ssl_handshake(&c->ssl);
+        int rc = mbedtls_ssl_handshake(&c->tls->ssl);
         if (rc == 0) {
             c->t_tls_done = now_tick;
             c->last_activity_tick = now_tick;
-            tls_cache_store(c->host, c->port, &c->ssl);
+            tls_cache_store(c->host, c->port, &c->tls->ssl);
             c->state = ST_SEND_REQ;
         } else if (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) {
             /* Keep polling */
@@ -1236,6 +1456,8 @@ static void step_conn(NetConn *c, unsigned long now_tick)
             } else if (r == -1) {
                 break; /* would block */
             } else {
+                if (retry_stale_reused(c, now_tick))
+                    return;
                 conn_fail(c, -5, "Send failed");
                 return;
             }
@@ -1286,11 +1508,15 @@ static void step_conn(NetConn *c, unsigned long now_tick)
                     return;
                 }
             } else if (r == 0) {
+                if (retry_stale_reused(c, now_tick))
+                    return;
                 conn_fail(c, -7, "Connection closed before response headers");
                 return;
             } else if (r == -1) {
                 break;
             } else {
+                if (retry_stale_reused(c, now_tick))
+                    return;
                 conn_fail(c, -8, "Receive failed reading headers");
                 return;
             }
@@ -1353,7 +1579,8 @@ int os9_net_init(void)
 
     /* Try PSA crypto init (for TLS 1.3); if entropy source isn't configured for PSA,
      * cleanly cap to TLS 1.2 which uses our direct getentropy() RNG callback. */
-    st->tls13_ok = (psa_crypto_init() == PSA_SUCCESS) ? 1 : 0;
+    st->psa_rc = (int)psa_crypto_init();
+    st->tls13_ok = (st->psa_rc == PSA_SUCCESS) ? 1 : 0;
     st->inited = 1;
     g_net = st;
     return 0;
@@ -1391,6 +1618,7 @@ void os9_net_shutdown(void)
             conn_cleanup_resources(&g_net->conns[i], 0);
     }
     tls_cache_clear();
+    idle_pool_clear();
     if (g_net->inited) {
         os9_ot_client_release();
         g_net->inited = 0;
@@ -1406,8 +1634,12 @@ void os9_net_shutdown(void)
 
 void os9_net_set_log_fn(Os9NetLogFn fn)
 {
-    if (g_net)
+    if (g_net) {
         g_net->log_fn = fn;
+        if (fn)
+            net_log("os9_net: init tls13_ok=%d psa_rc=%d pool=%d conns=%d buf=%d",
+                    g_net->tls13_ok, g_net->psa_rc, kIdlePoolSize, kMaxConns, kIoBufSize);
+    }
 }
 
 uint32_t os9_net_start(const Os9NetRequest *req, const Os9NetCallbacks *cb)
@@ -1480,7 +1712,10 @@ uint32_t os9_net_start(const Os9NetRequest *req, const Os9NetCallbacks *cb)
         pos += snprintf((char *)c->req_buf + pos, total_cap - (size_t)pos, "Accept-Encoding: gzip, deflate\r\n");
     }
     if (!has_conn) {
-        pos += snprintf((char *)c->req_buf + pos, total_cap - (size_t)pos, "Connection: close\r\n");
+        if (c->is_internal_log || (ascii_casecmp(method, "GET") != 0 && ascii_casecmp(method, "HEAD") != 0))
+            pos += snprintf((char *)c->req_buf + pos, total_cap - (size_t)pos, "Connection: close\r\n");
+        else
+            pos += snprintf((char *)c->req_buf + pos, total_cap - (size_t)pos, "Connection: keep-alive\r\n");
     }
     for (size_t i = 0; i < req->header_count; ++i) {
         const char *hn = req->headers[i].name;
@@ -1515,12 +1750,35 @@ uint32_t os9_net_start(const Os9NetRequest *req, const Os9NetCallbacks *cb)
     if (!c->is_internal_log)
         net_log("os9_net: %s %s://%s:%u%s", method, is_https ? "https" : "http", c->host, (unsigned)port, path);
 
-    /* Fast path: IPv4 literal or DNS cache hit */
+    /* Fast path 1: reuse an idle keep-alive socket for this (host, port, scheme) */
+    if (!c->is_internal_log && idle_pool_take(c->host, c->port, c->use_tls, c)) {
+        c->reused_conn = 1;
+        c->t_dns_done = now;
+        c->t_tcp_done = now;
+        c->t_tls_done = now;
+        if (ascii_casecmp(method, "GET") == 0 || ascii_casecmp(method, "HEAD") == 0) {
+            c->req_retry = (uint8_t *)malloc(c->req_len);
+            if (c->req_retry) {
+                memcpy(c->req_retry, c->req_buf, c->req_len);
+                c->req_retry_len = c->req_len;
+            }
+        }
+        c->state = ST_SEND_REQ;
+        return make_handle(gen, idx);
+    }
+
+    /* Fast path 2: IPv4 literal or DNS cache hit */
     UInt32 ip = 0;
     if (parse_ipv4(c->host, &ip) || dns_cache_lookup(c->host, &ip)) {
         c->t_dns_done = now;
         if (start_tcp_open(c, ip) != 0)
             return 0;
+        return make_handle(gen, idx);
+    }
+
+    /* Coalesce duplicate in-flight DNS lookups for the same host */
+    if (dns_inflight_exists(c)) {
+        c->state = ST_DNS_WAIT;
         return make_handle(gen, idx);
     }
 
@@ -1553,6 +1811,7 @@ int os9_net_poll(void)
     if (!g_net || !g_net->inited)
         return 0;
     unsigned long now = (unsigned long)TickCount();
+    idle_pool_prune(now);
     int active = 0;
     for (int i = 0; i < kMaxConns; ++i) {
         NetConn *c = &g_net->conns[i];

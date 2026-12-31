@@ -686,8 +686,8 @@ static void paintAndBlitIfDirty(BrowserApp &app, bool force)
     unsigned long now = static_cast<unsigned long>(TickCount());
     if (!force && !chromilla_engine_is_dirty(app.engine))
         return;
-    /* Pace repaints so software Cairo doesn't starve the emulator CPU or networking */
-    unsigned long minInterval = app.isLoading ? 48u : 6u;
+    /* Pace repaints so heavy mid-load layouts (2s+) don't starve Open Transport networking */
+    unsigned long minInterval = app.isLoading ? 150u : 6u;
     if (!force && (now - app.lastPaintTicks) < minInterval)
         return;
     app.lastPaintTicks = now;
@@ -1229,8 +1229,8 @@ int main()
             }
         }
 
-        /* Always yield cooperatively so Classic Mac OS 9 & emulators stay responsive */
-        UInt32 sleepTicks = (activeNet > 0 || app.isLoading) ? 1u : 4u;
+        /* Avoid 16.67ms sleep between every OT state transition when network is active */
+        UInt32 sleepTicks = (activeNet > 0) ? 0u : (app.isLoading ? 1u : 4u);
         EventRecord ev;
         if (!WaitNextEvent(everyEvent, &ev, sleepTicks, nullptr))
             continue;
