@@ -409,7 +409,7 @@ if [ ! -f "$prefix/lib/libmbedtls.a" ]; then
     python3 "$work/build/mbedtls-3.6.0/scripts/config.py" \
         -f "$work/build/mbedtls-3.6.0/include/mbedtls/mbedtls_config.h" \
         set MBEDTLS_SSL_PROTO_TLS1_3
-    sed -i -E 's/inet_pton\([^)]*\)/0/g' "$work/build/mbedtls-3.6.0/library/x509_crt.c"
+    sed -i 's/inet_pton(AF_INET6, src, dst)/0/g; s/inet_pton(AF_INET, src, dst)/0/g' "$work/build/mbedtls-3.6.0/library/x509_crt.c"
     cmake -S "$work/build/mbedtls-3.6.0" -B "$work/build/mbedtls-obj" -G Ninja \
         -DCMAKE_TOOLCHAIN_FILE="$CMAKE_TC" \
         -DCMAKE_INSTALL_PREFIX="$prefix" \
