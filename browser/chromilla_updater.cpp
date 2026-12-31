@@ -132,10 +132,31 @@ static bool parseReleaseInfo(const std::string &json, std::string &outTag,
     if (assetPos == std::string::npos)
         return false;
 
-    /* Find expected size and browser_download_url within the same asset object */
-    size_t assetEnd = json.find('}', assetPos);
-    if (assetEnd == std::string::npos)
-        assetEnd = json.size();
+    /* Walk with brace depth (ignoring string literals) so nested "uploader":{...}
+     * does not terminate the asset object before "size" and "browser_download_url". */
+    size_t assetEnd = json.size();
+    int depth = 1;
+    bool inStr = false;
+    for (size_t i = assetPos + 15; i < json.size(); ++i) {
+        char ch = json[i];
+        if (inStr) {
+            if (ch == '\\' && i + 1 < json.size())
+                ++i;
+            else if (ch == '"')
+                inStr = false;
+        } else {
+            if (ch == '"') {
+                inStr = true;
+            } else if (ch == '{') {
+                ++depth;
+            } else if (ch == '}') {
+                if (--depth == 0) {
+                    assetEnd = i;
+                    break;
+                }
+            }
+        }
+    }
     extractJsonUint(json, assetPos, assetEnd, "size", outSize);
     if (!extractJsonString(json, assetPos, assetEnd, "browser_download_url", outUrl))
         return false;
@@ -226,6 +247,8 @@ struct ChromillaUpdater {
         }
         if (mbOpen && deletePartial) {
             FSpDelete(&outSpec);
+        } else if (mbOpen) {
+            FlushVol(nullptr, outSpec.vRefNum);
         }
         mbOpen = false;
     }
