@@ -89,8 +89,12 @@ pixman_implementation_t *_pixman_choose_implementation(void);
 int pixman_fill(uint32_t *bits, int stride, int bpp, int x, int y, int width, int height, uint32_t filler);
 }
 
-static void runCairoPixmanSelfTest(ChromillaEngine *eng)
+static void runCairoPixmanSelfTest(const ChromillaEngineCallbacks &cb)
 {
+    auto emit = [&](const char *msg) {
+        if (cb.on_log && msg)
+            cb.on_log(cb.ctx, msg);
+    };
     char diag[384];
     void *beforeImp = global_implementation;
     if (!global_implementation)
@@ -179,19 +183,19 @@ static void runCairoPixmanSelfTest(ChromillaEngine *eng)
                   beforeImp, afterImp, pfOk,
                   static_cast<unsigned long>(pfCenter), pfInk,
                   static_cast<unsigned long>(cpCenter), cpStatus);
-    eng->emitLog(diag);
+    emit(diag);
 
     std::snprintf(diag, sizeof(diag),
                   "DIAG cairo_fill: rect100=%d/2000(mid=0x%08lx edge=0x%08lx) alpha=%d/2000(mid=0x%08lx) small20=%d/400",
                   crFillInk, static_cast<unsigned long>(crFillCenter),
                   static_cast<unsigned long>(crFillEdge), crAlphaInk,
                   static_cast<unsigned long>(crAlphaCenter), smallFillInk);
-    eng->emitLog(diag);
+    emit(diag);
 
     std::snprintf(diag, sizeof(diag),
                   "DIAG cairo_stroke: hLine100=%d(mid=0x%08lx) vLine30=%d",
                   hStrokeInk, static_cast<unsigned long>(hStrokeMid), vStrokeInk);
-    eng->emitLog(diag);
+    emit(diag);
 
     /* 8. WebCore FontCache + GraphicsContextCairo fillRect + drawText */
     WebCore::FontCascadeDescription fd;
@@ -211,12 +215,12 @@ static void runCairoPixmanSelfTest(ChromillaEngine *eng)
                   primaryFont.spaceWidth(),
                   primaryFont.fontMetrics().ascent(),
                   primaryFont.fontMetrics().descent());
-    eng->emitLog(diag);
+    emit(diag);
 
     resetBuf();
     {
         WebCore::GraphicsContextCairo gc(tcr);
-        gc.fillRect(WebCore::FloatRect(0, 0, 100, 20), WebCore::Color::fromRGB(0xFF00AA44));
+        gc.fillRect(WebCore::FloatRect(0, 0, 100, 20), WebCore::SRGBA<uint8_t> { 0, 170, 68 });
         cairo_surface_flush(ts);
     }
     int wcFillInk = countInk(0, 0, 100, 20);
@@ -226,7 +230,7 @@ static void runCairoPixmanSelfTest(ChromillaEngine *eng)
     {
         WebCore::GraphicsContextCairo gc(tcr);
         gc.setFillColor(WebCore::Color::black);
-        WebCore::TextRun run("HELLO 123"_s);
+        WebCore::TextRun run(String("HELLO 123"_s));
         gc.drawText(fc, run, WebCore::FloatPoint(4, 24));
         cairo_surface_flush(ts);
     }
@@ -252,7 +256,7 @@ static void runCairoPixmanSelfTest(ChromillaEngine *eng)
     std::snprintf(diag, sizeof(diag),
                   "DIAG webcore_draw: wcFill100=%d/2000(mid=0x%08lx) wcTextInk=%d rawGlyphInk=%d crSt=%d",
                   wcFillInk, static_cast<unsigned long>(wcFillMid), wcTextInk, rawGlyphInk, crStAfter);
-    eng->emitLog(diag);
+    emit(diag);
 
     cairo_destroy(tcr);
     cairo_surface_destroy(ts);
@@ -1206,7 +1210,7 @@ ChromillaEngine *chromilla_engine_create(int view_w, int view_h, const Chromilla
     g_log_engine = eng;
     os9_net_set_log_fn(onNetLog);
 
-    runCairoPixmanSelfTest(eng);
+    runCairoPixmanSelfTest(eng->cb);
 
     auto pageConfig = WebCore::pageConfigurationWithEmptyClients(std::nullopt, PAL::SessionID::defaultSessionID());
     pageConfig.chromeClient = makeUniqueRef<ChromillaChromeClient>(eng);
