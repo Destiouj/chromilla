@@ -98,10 +98,30 @@ static void setWindowTitleUTF8(WindowPtr win, const std::string &title)
 {
     if (!win)
         return;
+    /* Classic Mac OS 9 window titles use Mac Roman; simplify common UTF-8 punctuation to ASCII */
+    std::string clean;
+    clean.reserve(title.size());
+    for (size_t i = 0; i < title.size() && clean.size() < 240; ) {
+        unsigned char c = static_cast<unsigned char>(title[i]);
+        if (c < 0x80) {
+            clean.push_back(static_cast<char>(c));
+            ++i;
+        } else if (c == 0xE2 && i + 2 < title.size() &&
+                   static_cast<unsigned char>(title[i + 1]) == 0x80) {
+            unsigned char b2 = static_cast<unsigned char>(title[i + 2]);
+            if (b2 == 0x93 || b2 == 0x94) clean.push_back('-');
+            else if (b2 == 0x98 || b2 == 0x99) clean.push_back('\'');
+            else if (b2 == 0x9C || b2 == 0x9D) clean.push_back('"');
+            else clean.push_back(' ');
+            i += 3;
+        } else {
+            ++i;
+        }
+    }
     unsigned char pstr[256];
-    size_t n = std::min<size_t>(title.size(), 250);
+    size_t n = std::min<size_t>(clean.size(), 250);
     pstr[0] = static_cast<unsigned char>(n);
-    std::memcpy(pstr + 1, title.data(), n);
+    std::memcpy(pstr + 1, clean.data(), n);
     SetWTitle(win, pstr);
 }
 
@@ -513,7 +533,7 @@ static void cbOnTitle(void *ctx, const char *title)
 {
     auto *app = static_cast<BrowserApp *>(ctx);
     app->pageTitle = (title && title[0]) ? title : "Chromilla";
-    setWindowTitleUTF8(app->win, app->pageTitle + " — Chromilla");
+    setWindowTitleUTF8(app->win, app->pageTitle + " - Chromilla");
 }
 
 static void cbOnURL(void *ctx, const char *url)
@@ -853,7 +873,7 @@ int main()
     app.winH = std::clamp(460, kMinWinH, std::max(kMinWinH, maxH));
 
     Rect wrect = { 44, 12, static_cast<short>(44 + app.winH), static_cast<short>(12 + app.winW) };
-    static unsigned char kInitTitle[] = "\pChromilla — Classic Mac OS 9";
+    static unsigned char kInitTitle[] = "\pChromilla - Classic Mac OS 9";
     /* procID 8 == zoomDocProc (standard resizable + zoomable Classic document window) */
     app.win = NewCWindow(nullptr, &wrect, kInitTitle, true, 8,
                          reinterpret_cast<WindowPtr>(-1L), true, 0);

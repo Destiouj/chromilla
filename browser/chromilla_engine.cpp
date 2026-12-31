@@ -15,6 +15,8 @@
 #include "EmptyClients.h"
 #include "EventHandler.h"
 #include "FocusController.h"
+#include "Font.h"
+#include "FontCache.h"
 #include "FormState.h"
 #include "FrameLoadRequest.h"
 #include "FrameLoader.h"
@@ -76,6 +78,13 @@
 #include <memory>
 #include <string>
 #include <vector>
+
+extern "C" {
+struct pixman_implementation_t;
+extern pixman_implementation_t *global_implementation;
+pixman_implementation_t *_pixman_choose_implementation(void);
+int pixman_fill(uint32_t *bits, int stride, int bpp, int x, int y, int width, int height, uint32_t filler);
+}
 
 namespace {
 
@@ -1025,6 +1034,38 @@ ChromillaEngine *chromilla_engine_create(int view_w, int view_h, const Chromilla
     g_log_engine = eng;
     os9_net_set_log_fn(onNetLog);
 
+    /* Ensure Pixman's global_implementation is initialized even if static
+     * __attribute__((constructor)) pixman_constructor() was not invoked by XCOFF crt0. */
+    {
+        char diag[256];
+        void *beforeImp = global_implementation;
+        if (!global_implementation)
+            global_implementation = _pixman_choose_implementation();
+        void *afterImp = global_implementation;
+
+        uint32_t testBuf[64 * 16];
+        std::fill_n(testBuf, 64 * 16, 0xFFFFFFFFu);
+        int pfOk = pixman_fill(testBuf, 64, 32, 0, 0, 64, 16, 0xFFFF0000u);
+        uint32_t pfPx = testBuf[8 * 64 + 32];
+
+        std::fill_n(testBuf, 64 * 16, 0xFFFFFFFFu);
+        cairo_surface_t *ts = cairo_image_surface_create_for_data(
+            reinterpret_cast<unsigned char *>(testBuf), CAIRO_FORMAT_ARGB32, 64, 16, 64 * 4);
+        cairo_t *tcr = cairo_create(ts);
+        cairo_set_source_rgb(tcr, 0.0, 0.5, 1.0);
+        cairo_paint(tcr);
+        uint32_t cpPx = testBuf[8 * 64 + 32];
+        cairo_destroy(tcr);
+        cairo_surface_destroy(ts);
+
+        std::snprintf(diag, sizeof(diag),
+                      "pixman_init: before=%p after=%p pf=%d pfPx=0x%08lx cpPx=0x%08lx",
+                      beforeImp, afterImp, static_cast<int>(pfOk),
+                      static_cast<unsigned long>(pfPx),
+                      static_cast<unsigned long>(cpPx));
+        eng->emitLog(diag);
+    }
+
     auto pageConfig = WebCore::pageConfigurationWithEmptyClients(std::nullopt, PAL::SessionID::defaultSessionID());
     pageConfig.chromeClient = makeUniqueRef<ChromillaChromeClient>(eng);
     pageConfig.backForwardClient = ChromillaBackForwardClient::create();
@@ -1450,6 +1491,18 @@ int chromilla_engine_paint(ChromillaEngine *eng, uint8_t *argb_buf, int stride_b
         return 0;
     }
 
+    /* Clear dirty rect directly to opaque white (fast & guaranteed clean across navigations) */
+    {
+        int rx = paintRect.x();
+        int ry = paintRect.y();
+        int rw = paintRect.width();
+        int rh = paintRect.height();
+        for (int y = ry; y < ry + rh; ++y) {
+            uint32_t *row = reinterpret_cast<uint32_t *>(argb_buf + static_cast<size_t>(y * stride_bytes));
+            std::fill_n(row + rx, rw, 0xFFFFFFFFu);
+        }
+    }
+
     cairo_surface_t *surface = cairo_image_surface_create_for_data(
         argb_buf, CAIRO_FORMAT_ARGB32, eng->width, eng->height, stride_bytes);
     if (!surface)
@@ -1459,8 +1512,6 @@ int chromilla_engine_paint(ChromillaEngine *eng, uint8_t *argb_buf, int stride_b
     /* Clip Cairo to dirty rectangle so partial updates skip untouched pixels */
     cairo_rectangle(cr, paintRect.x(), paintRect.y(), paintRect.width(), paintRect.height());
     cairo_clip(cr);
-    cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
-    cairo_paint(cr);
 
     WebCore::GraphicsContextCairo gc(cr);
     view->paint(gc, paintRect);

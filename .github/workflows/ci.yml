@@ -536,6 +536,11 @@ jobs:
               assert bss_refs.get(g_addr, 0) >= 1, f"Missing exact .bss reloc for guard 0x{g_addr:08x}"
               assert bss_refs.get(k_addr, 0) >= 1, f"Missing exact .bss reloc for key 0x{k_addr:08x}"
               assert bss_refs.get(s_addr, 0) >= 1, f"Missing exact .bss reloc for s_count 0x{s_addr:08x}"
+              for sym_check in ("global_implementation", "pixman_constructor", ".pixman_fill", "._pixman_choose_implementation"):
+                  if sym_check in syms:
+                      print(f"  pixman sym {sym_check} = 0x{syms[sym_check][0]:08x} ({syms[sym_check][1]})")
+                  else:
+                      print(f"  pixman sym {sym_check} = MISSING")
               print(f"  PASS: {xcoff} weak XTY_CM .bss relocations verified!")
           PY
           ccache -s
